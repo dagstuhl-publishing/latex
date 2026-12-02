@@ -95,13 +95,25 @@ class MacroResolver
 
     public function resolveMacros($srcTokens, $pdf): array {
         # dynamic programming algorithm to compute edit distance
+
+        /*
+         * The page as an array of characters, counted once.
+         *
+         * mb_strlen and mb_substr both walk the string from its start to find a
+         * character offset, so asking for one near the end of a long reference costs
+         * as much as the reference is long. Asked once per cell, that puts back the
+         * very factor the span scan gave up. An array is indexed in constant time.
+         */
+        $pdfLength = mb_strlen($pdf);
+        $pdfChars = mb_str_split($pdf);
+
         $grid = [];
-        for ($j = 0; $j <= mb_strlen($pdf); $j++) {
+        for ($j = 0; $j <= $pdfLength; $j++) {
             for ($i = 0; $i <= count($srcTokens); $i++) {
                 $grid[$j][$i] = new DpCell();
             }
         }
-        for ($j = 1; $j <= mb_strlen($pdf); $j++) {
+        for ($j = 1; $j <= $pdfLength; $j++) {
             $grid[$j][0] = new DpCell($j, $j, 0, DpCell::OP_INSERT);
         }
         $demanding = $this->getDemandingTokens($srcTokens);
@@ -132,11 +144,11 @@ class MacroResolver
             $bestFreeFlaws = PHP_INT_MAX;
             $bestFreeK = 0;
 
-            for ($j = 1; $j <= mb_strlen($pdf); $j++) {
+            for ($j = 1; $j <= $pdfLength; $j++) {
                 $matchType = DpCell::OP_MATCH;
                 $matchLength = $srcTokenLength;
                 $tokensMatch = ($j >= $srcTokenLength and
-                    (trim($srcToken) === trim(mb_substr($pdf, $j - $srcTokenLength, $srcTokenLength))));
+                    (trim($srcToken) === trim(implode('', array_slice($pdfChars, $j - $srcTokenLength, $srcTokenLength)))));
 
                 if (!$tokensMatch) {
                     foreach (static::EQUIVALENT_CHARACTERS as $key => $equivalentCharacters) {
@@ -144,7 +156,7 @@ class MacroResolver
                             foreach ($equivalentCharacters as $eqChar) {
                                 $eqCharLength = mb_strlen($eqChar);
                                 if ($j - $eqCharLength >= 0) {
-                                    if (mb_substr($pdf, $j - $eqCharLength, $eqCharLength) === $eqChar) {
+                                    if (implode('', array_slice($pdfChars, $j - $eqCharLength, $eqCharLength)) === $eqChar) {
                                         $tokensMatch = true;
                                         $matchLength = $eqCharLength;
                                         break;
@@ -205,7 +217,7 @@ class MacroResolver
                 } else {
                     $spanStart = $j - $srcTokenLength;
                     if ($spanStart >= 0 AND $spanStart < $j
-                        AND mb_substr($pdf, $spanStart, $srcTokenLength) === $srcToken) {
+                        AND implode('', array_slice($pdfChars, $spanStart, $srcTokenLength)) === $srcToken) {
                         $bestTotalReplaceCost = $grid[$spanStart][$i - 1]->cost + $srcTokenLength;
                         $bestTotalReplaceFlaws = $grid[$spanStart][$i - 1]->unaccounted;
                         $bestTotalReplaceLength = $srcTokenLength;
@@ -266,12 +278,12 @@ class MacroResolver
         }
 
 //        echo "\033[1m"
-//            . "Final result: \n" . $this->pathString($grid, mb_strlen($pdf), count($srcTokens), $pdf, $srcTokens)
+//            . "Final result: \n" . $this->pathString($grid, $pdfLength, count($srcTokens), $pdf, $srcTokens)
 //            . "\033[0m\n\n";
 
         return [
-            $grid[mb_strlen($pdf)][count($srcTokens)],
-            $this->getPath($grid, mb_strlen($pdf), count($srcTokens), $pdf, $srcTokens)
+            $grid[$pdfLength][count($srcTokens)],
+            $this->getPath($grid, $pdfLength, count($srcTokens), $pdf, $srcTokens)
         ];
     }
 
