@@ -137,6 +137,26 @@ class MacroResolver
             $srcToken = $srcTokens[$i - 1];
             $srcTokenLength = mb_strlen($srcToken);
             $isGlyphless = in_array($srcToken, self::GLYPHLESS_MACROS, true);
+
+            /*
+             * What this token is, decided once instead of in every cell.
+             *
+             * Which characters may stand in for the token, and how long each of them
+             * is, are properties of the token and cannot change as the page advances.
+             * Read in the cell, they cost four scans of the equivalence table for
+             * every character of every reference.
+             */
+            $trimmedSrc = trim($srcToken);
+            $equivalents = [];
+
+            foreach (static::EQUIVALENT_CHARACTERS as $equivalentCharacters) {
+                if (in_array($srcToken, $equivalentCharacters)) {
+                    foreach ($equivalentCharacters as $eqChar) {
+                        $equivalents[] = [ $eqChar, mb_strlen($eqChar) ];
+                    }
+                }
+            }
+
             $bestInsertKey = PHP_INT_MAX;
             $bestInsertFlaws = PHP_INT_MAX;
             $bestInsertK = 0;
@@ -148,24 +168,25 @@ class MacroResolver
                 $matchType = DpCell::OP_MATCH;
                 $matchLength = $srcTokenLength;
                 $tokensMatch = ($j >= $srcTokenLength and
-                    (trim($srcToken) === trim(implode('', array_slice($pdfChars, $j - $srcTokenLength, $srcTokenLength)))));
+                    ($trimmedSrc === trim($srcTokenLength === 1
+                        ? $pdfChars[$j - 1]
+                        : implode('', array_slice($pdfChars, $j - $srcTokenLength, $srcTokenLength)))));
 
                 if (!$tokensMatch) {
-                    foreach (static::EQUIVALENT_CHARACTERS as $key => $equivalentCharacters) {
-                        if (in_array($srcToken, $equivalentCharacters)) {
-                            foreach ($equivalentCharacters as $eqChar) {
-                                $eqCharLength = mb_strlen($eqChar);
-                                if ($j - $eqCharLength >= 0) {
-                                    if (implode('', array_slice($pdfChars, $j - $eqCharLength, $eqCharLength)) === $eqChar) {
-                                        $tokensMatch = true;
-                                        $matchLength = $eqCharLength;
-                                        break;
-                                    }
-                                }
-                            }
-                            if ($tokensMatch) {
-                                break;
-                            }
+                    foreach ($equivalents as [ $eqChar, $eqCharLength ]) {
+
+                        if ($j - $eqCharLength < 0) {
+                            continue;
+                        }
+
+                        $printedHere = $eqCharLength === 1
+                            ? $pdfChars[$j - 1]
+                            : implode('', array_slice($pdfChars, $j - $eqCharLength, $eqCharLength));
+
+                        if ($printedHere === $eqChar) {
+                            $tokensMatch = true;
+                            $matchLength = $eqCharLength;
+                            break;
                         }
                     }
                 }
