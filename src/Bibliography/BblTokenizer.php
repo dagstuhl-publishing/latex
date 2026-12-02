@@ -20,10 +20,14 @@ use Throwable;
  * Where the commands, the balanced groups and the comments are is already answered by
  * Dagstuhl\Latex\Parser\LatexParser, so this class parses the input once, turns the
  * tree into an index keyed by byte offset, and keeps for itself only what is genuinely
- * ambiguous: which branch a conditional took, and how many arguments an unknown macro
- * swallowed.
+ * ambiguous: which branch a conditional took.
+ *
+ * A macro and its arguments are separate tokens, so \textbf{hello} is four of them and
+ * the matcher decides where the macro ends. What this class owes the matcher is the
+ * token boundaries that decision needs: after a macro it splits the text ahead into
+ * single characters, as far as the macro could possibly reach.
  */
-final class LatexTokenizer
+final class BblTokenizer
 {
     /*
      * ================================================================
@@ -31,18 +35,63 @@ final class LatexTokenizer
      * ================================================================
      */
 
-    public const MACROS_BY_ARGUMENT_COUNT = EntryTokenizer::MACROS_BY_ARGUMENT_COUNT;
+    // The i-th list holds the macros taking i arguments, counted over the bbl files
+    // of the ten collections the didas controller tests. A macro that is absent is
+    // unknown, and takes every argument that follows it.
+    public const MACROS_BY_ARGUMENT_COUNT = [
+        [
+            '\newblock', '\em', '\rm', '\bf', '\it', '\tt', '\sc', '\sf', '\cal',
+            '\ttfamily', '\rmfamily', '\sffamily', '\itshape', '\bfseries', '\scshape',
+            '\upshape', '\mdseries', '\normalfont', '\selectfont',
+            '\tiny', '\scriptsize', '\footnotesize', '\small', '\normalsize',
+            '\large', '\Large', '\LARGE', '\huge', '\Huge',
+            '\relax', '\protect', '\noindent', '\par', '\linebreak', '\newline',
+            '\ifmmode', '\else', '\fi', '\nobreakdash', '\baselineskip',
+            '\i', '\j', '\l', '\L', '\o', '\O', '\aa', '\AA', '\ss',
+            '\ae', '\AE', '\oe', '\OE', '\dj', '\DJ', '\cprime', '\S', '\P',
+            '\copyright', '\textregistered', '\texttrademark',
+            '\textquoteright', '\textquoteleft', '\textless', '\textgreater',
+            '\textasciitilde', '\textasciicircum', '\textbackslash', '\textbar',
+            '\textendash', '\textemdash', '\textperiodcentered', '\textdollar',
+            '\TeX', '\LaTeX', '\ldots', '\dots',
+            '\&', '\%', '\_', '\#', '\$', '\{', '\}', '\\\\', '\ ', '\,', '\;',
+            '\:', '\!', '\-', '\/',
+        ],
+        [
+            '\bibitem', '\path', '\url', '\noopsort', '\emph', '\cite', '\eprint',
+            '\text', '\mbox', '\uppercase', '\underline', '\enlargethispage',
+            '\textit', '\texttt', '\textbf', '\textsf', '\textsc', '\textup', '\textrm',
+            '\textsuperscript', '\textsubscript',
+            '\mathsf', '\mathbb', '\mathbbm', '\mathcal', '\mathrm', '\mathbf',
+            '\mathit', '\mathscr', '\mathtt', '\boldsymbol', '\bm', '\sqrt',
+            '\sp', '\sb', '\big', '\left', '\right',
+            '\arXiv', '\arxiv', '\farXiv', '\noop',
+            "\\'", '\`', '\^', '\"', '\~', '\=', '\.', '\u', '\v', '\H',
+            '\t', '\c', '\d', '\b', '\k', '\r',
+            '\acute', '\grave', '\tilde', '\widetilde', '\bar', '\hat', '\check',
+            '\breve', '\dot', '\ddot', '\vec',
+        ],
+        [ '\href', '\frac', '\prelimVersion', '\dutchPrefix', '\foreignlanguage' ],
+        [ '\ECCC' ],
+    ];
 
     /**
-     * Number of possible interpretations of an unknown command.
+     * The most arguments a macro absent from the table is credited with.
      *
-     * Four means:
-     *   0 arguments
-     *   1 argument
-     *   2 arguments
-     *   3 arguments
+     * That many argument positions after it are made reachable as tokens of their
+     * own, which leaves the matcher three plus one readings to choose between: no
+     * arguments, one, two or three.
      */
-    public const MAX_UNKNOWN_COMMAND_VARIANTS = 4;
+    public const MAX_UNKNOWN_MACRO_ARGUMENTS = 3;
+
+    /**
+     * Spellings the typesetter prints as a single character.
+     *
+     * One printed character is one token, so these stay together instead of falling
+     * to the single-character rule: --- and -- are the dashes, `` and '' the quotes
+     * the page curls. Longest first, since --- is also a --.
+     */
+    public const LIGATURES = [ '---', '--', '``', "''" ];
 
 
     /*
@@ -176,7 +225,7 @@ final class LatexTokenizer
      */
 
     /**
-     * Tokenize a string, returning all possible tokenizations.
+     * Tokenize a string, returning one tokenization per reading of its conditionals.
      *
      * An input the parser rejects yields [], which an empty input does not: that
      * returns [[]], one tokenization holding no tokens.
@@ -199,9 +248,7 @@ final class LatexTokenizer
             $results = [];
 
             foreach (self::expandConditionals($input, $conditionals) as $variant) {
-                foreach (self::tokenizeSingle($variant['source'], $variant['index']) as $tokenization) {
-                    $results[] = $tokenization;
-                }
+                $results[] = self::tokenizeSingle($variant['source'], $variant['index']);
             }
 
             return $results;
@@ -240,7 +287,7 @@ final class LatexTokenizer
             'verbs' => [],
         ];
 
-        $end = self::indexNode($tree->root, 0, $index);
+        $end = self::indexNode($tree->root, 0, strlen($source), $index);
 
         if ($end !== strlen($source)) {
             throw new \LogicException('Parse tree length disagrees with its own serialization.');
@@ -254,8 +301,12 @@ final class LatexTokenizer
 
     /**
      * Record one node and its descendants, returning the offset just past them.
+     *
+     * $limit is where the enclosing group, math span or environment closes. An
+     * argument may not cross it -- in {\em x}y the y is nobody's -- so every command
+     * carries the limit that was in force where it stands.
      */
-    private static function indexNode(ParseTreeNode $node, int $offset, array &$index): int
+    private static function indexNode(ParseTreeNode $node, int $offset, int $limit, array &$index): int
     {
         $end = $offset + strlen($node->toLatex());
 
@@ -263,8 +314,8 @@ final class LatexTokenizer
             $index['commands'][$offset] = [
                 'name' => $node->getName(),
                 'nameEnd' => $offset + strlen($node->getName()),
-                'boundEnd' => $end,
-                'fixed' => self::fixedEnd($node, $offset, $end),
+                'limit' => $limit,
+                'delimiter' => self::isDelimiter($node),
             ];
         }
         elseif ($node instanceof ArgumentNode OR $node instanceof GroupNode) {
@@ -279,8 +330,14 @@ final class LatexTokenizer
             return $end;
         }
 
-        foreach ($node->getChildren() as $child) {
-            $offset = self::indexNode($child, $offset, $index);
+        $children = $node->getChildren();
+
+        if ($node instanceof EnvelopeNode AND count($children) > 1) {
+            $limit = $end - strlen($node->getClosing()->toLatex());
+        }
+
+        foreach ($children as $child) {
+            $offset = self::indexNode($child, $offset, $limit, $index);
         }
 
         return $end;
@@ -288,31 +345,26 @@ final class LatexTokenizer
 
 
     /**
-     * The single interpretation of a command that is not open to the arity rules.
+     * Whether the command opens or closes a math span or an environment.
      *
-     * A math delimiter takes nothing, and the \begin and \end of an environment take
-     * exactly what the parser bound to them -- the tree has already decided both, and
-     * reading them as unknown macros would invent interpretations the typesetter
-     * never had. This is the delimiters only: a command standing inside math or
-     * inside an environment body is as open to the arity rules as any other.
+     * What such a command takes the tree has already decided, and reading it as an
+     * unknown macro would split text the typesetter never saw as an argument. This
+     * is the delimiters only: a command standing inside math or inside an environment
+     * body is as open to the arity rules as any other.
      */
-    private static function fixedEnd(CommandNode $node, int $offset, int $end): ?int
+    private static function isDelimiter(CommandNode $node): bool
     {
         $parent = $node->parent;
 
         if (!$parent instanceof EnvelopeNode) {
-            return NULL;
+            return false;
         }
 
         if ($parent->getOpening() !== $node AND $parent->getClosing() !== $node) {
-            return NULL;
+            return false;
         }
 
-        if ($parent instanceof MathNode) {
-            return $offset + strlen($node->getName());
-        }
-
-        return $parent instanceof EnvironmentNode ? $end : NULL;
+        return $parent instanceof MathNode OR $parent instanceof EnvironmentNode;
     }
 
 
@@ -588,156 +640,67 @@ final class LatexTokenizer
     /**
      * Tokenize one string whose conditionals are already resolved.
      *
-     * @return array<int, array<int, string>>
+     * @return array<int, string>
      */
     private static function tokenizeSingle(string $source, array $index): array
     {
         $length = strlen($source);
 
-        /*
-         * Build command => arity lookup.
-         */
-        $knownMacros = [];
+        $arities = self::arities();
 
-        foreach (self::MACROS_BY_ARGUMENT_COUNT as $arity => $macros) {
-            foreach ($macros as $macro) {
-                $knownMacros[$macro] = $arity;
-            }
-        }
+        $splits = [];
+        $tokens = [];
 
-        /*
-         * Queue of partial tokenizations.
-         */
-        $queue = [
-            [
-                'offset' => 0,
-                'tokens' => [],
-            ],
-        ];
+        $offset = 0;
 
-        $results = [];
-
-        for ($head = 0; $head < count($queue); ++$head) {
-            $state = $queue[$head];
-
-            $offset = $state['offset'];
-            $tokens = $state['tokens'];
+        while ($offset < $length) {
 
             /*
-             * Finished tokenization.
+             * 1. A comment is no token at all. It reaches no page, so the tokens of
+             *    one entry concatenate to the entry less its comments.
              */
-            if ($offset >= $length) {
-                $results[] = $tokens;
-                continue;
-            }
+            $comment = $index['comments'][$offset] ?? NULL;
 
-            /*
-             * 0. A comment or a \verb is one token. Nothing inside either reaches
-             *    the page, and nothing inside either may reach past its own end.
-             */
-            $opaque = $index['comments'][$offset] ?? $index['verbs'][$offset] ?? NULL;
-
-            if ($opaque !== NULL) {
-                $queue[] = [
-                    'offset' => $opaque,
-                    'tokens' => [ ...$tokens, substr($source, $offset, $opaque - $offset) ],
-                ];
-
-                continue;
-            }
-
-            $remaining = substr($source, $offset);
-
-            /*
-             * 1. Sequence of letters.
-             */
-            if (preg_match('/\A[A-Za-z]+/', $remaining, $matches)) {
-                $token = $matches[0];
-
-                $queue[] = [
-                    'offset' => $offset + strlen($token),
-                    'tokens' => [...$tokens, $token],
-                ];
+            if ($comment !== NULL) {
+                $offset = $comment;
 
                 continue;
             }
 
             /*
-             * 2. Sequence of digits.
+             * 2. A \verb is one token: it prints, and nothing inside it is an
+             *    argument.
              */
-            if (preg_match('/\A[0-9]+/', $remaining, $matches)) {
-                $token = $matches[0];
+            $verb = $index['verbs'][$offset] ?? NULL;
 
-                $queue[] = [
-                    'offset' => $offset + strlen($token),
-                    'tokens' => [...$tokens, $token],
-                ];
+            if ($verb !== NULL) {
+                $tokens[] = substr($source, $offset, $verb - $offset);
+                $offset = $verb;
 
                 continue;
             }
 
             /*
-             * 3. LaTeX command.
+             * 3. A control sequence, on its own. Its arguments follow it as tokens
+             *    of their own, so the text ahead is cut where an argument it could
+             *    reach would begin.
              *
              *    The parser recognizes control symbols and the active character ~
              *    alike; only a control sequence takes arguments, and ~ falls through
-             *    to rule 4 as the single character it prints.
+             *    to rule 6 as the single character it prints.
              */
             $command = $index['commands'][$offset] ?? NULL;
 
             if ($command !== NULL && str_starts_with($command['name'], '\\')) {
+                $tokens[] = substr($source, $offset, $command['nameEnd'] - $offset);
+                $offset = $command['nameEnd'];
 
-                if ($command['fixed'] !== NULL) {
-                    $end = $command['fixed'];
+                if (!$command['delimiter']) {
+                    $arity = $arities[$command['name']]
+                        ?? self::MAX_UNKNOWN_MACRO_ARGUMENTS;
 
-                    $queue[] = [
-                        'offset' => $end,
-                        'tokens' => [...$tokens, substr($source, $offset, $end - $offset)],
-                    ];
-
-                    continue;
-                }
-
-                $commandEnd = $command['nameEnd'];
-
-                if (isset($knownMacros[$command['name']])) {
-                    /*
-                     * Known command: fixed arity.
-                     */
-                    $end = self::consumeArguments(
-                        $source,
-                        $index,
-                        $commandEnd,
-                        $knownMacros[$command['name']]
-                    );
-
-                    $queue[] = [
-                        'offset' => $end,
-                        'tokens' => [...$tokens, substr($source, $offset, $end - $offset)],
-                    ];
-                } else {
-                    /*
-                     * Unknown command: multiple interpretations.
-                     */
-                    $maxArguments = self::MAX_UNKNOWN_COMMAND_VARIANTS - 1;
-
-                    $end = $commandEnd;
-
-                    for ($arity = 0; $arity <= $maxArguments; ++$arity) {
-                        $queue[] = [
-                            'offset' => $end,
-                            'tokens' => [...$tokens, substr($source, $offset, $end - $offset)],
-                        ];
-
-                        if ($arity < $maxArguments) {
-                            $nextEnd = self::consumeArgument($source, $index, $end);
-
-                            if ($nextEnd === $end) {
-                                break;
-                            }
-
-                            $end = $nextEnd;
-                        }
+                    foreach (self::splitPoints($source, $index, $offset, $arity, $command['limit']) as $point) {
+                        $splits[$point] = true;
                     }
                 }
 
@@ -745,170 +708,170 @@ final class LatexTokenizer
             }
 
             /*
-             * 4. Single non-letter, non-digit character.
+             * 4. A run of letters or of digits, unless a command before it could
+             *    have taken its first character as an argument. Letters are not
+             *    ascii: Ondrej is spelled with an r the page prints as one glyph.
              */
-            $token = $source[$offset];
+            if (!isset($splits[$offset])
+                && preg_match('/\A\p{L}+|\A\p{N}+/u', substr($source, $offset), $matches)) {
+                $tokens[] = $matches[0];
+                $offset += strlen($matches[0]);
 
-            $queue[] = [
-                'offset' => $offset + 1,
-                'tokens' => [...$tokens, $token],
-            ];
+                continue;
+            }
+
+            /*
+             * 5. A ligature, unless a command before it wants that character as an
+             *    argument of its own.
+             */
+            if (!isset($splits[$offset])) {
+
+                foreach (self::LIGATURES as $ligature) {
+
+                    if (substr($source, $offset, strlen($ligature)) === $ligature) {
+                        $tokens[] = $ligature;
+                        $offset += strlen($ligature);
+
+                        continue 2;
+                    }
+                }
+            }
+
+            /*
+             * 6. A single character. The index counts bytes, but a token is compared
+             *    against the page, so a multi-byte character stays whole.
+             */
+            $width = self::characterWidth($source, $offset);
+
+            $tokens[] = substr($source, $offset, $width);
+            $offset += $width;
         }
 
-        return $results;
+        return $tokens;
+    }
+
+
+    /**
+     * Command name => the number of arguments it takes.
+     *
+     * @return array<string, int>
+     */
+    private static function arities(): array
+    {
+        $arities = [];
+
+        foreach (self::MACROS_BY_ARGUMENT_COUNT as $arity => $macros) {
+            foreach ($macros as $macro) {
+                $arities[$macro] = $arity;
+            }
+        }
+
+        return $arities;
     }
 
 
     /*
      * ================================================================
-     * Argument consumption
+     * Argument positions
      * ================================================================
      */
 
     /**
-     * Consume up to $arity arguments.
+     * Where the text after a command has to be cut for its arguments to be reachable.
+     *
+     * A braced group, a bracketed group and a control sequence are tokens already, so
+     * only an argument taken from running text needs a cut. TeX skips spaces while
+     * scanning an undelimited argument and wants no delimiter around it, which is why
+     * \textbf{foo} barbaz offers b and then a.
+     *
+     * @return array<int, int>
      */
-    private static function consumeArguments(
+    private static function splitPoints(
         string $source,
         array $index,
         int $offset,
-        int $arity
-    ): int {
-        for ($i = 0; $i < $arity; ++$i) {
-            $nextOffset = self::consumeArgument($source, $index, $offset);
+        int $arity,
+        int $limit
+    ): array {
+        $points = [];
 
-            if ($nextOffset === $offset) {
+        for ($taken = 0; $taken < $arity; ++$taken) {
+
+            $offset = self::skipBlanks($source, $index, $offset);
+
+            /*
+             * An optional argument is the command's, but it counts for nothing: a
+             * command taking one argument may still be written \foo[opt]{arg}.
+             */
+            if ($offset < $limit && $source[$offset] === '[' && isset($index['groups'][$offset])) {
+                $offset = self::skipBlanks($source, $index, $index['groups'][$offset]);
+            }
+
+            if ($offset >= $limit) {
                 break;
             }
 
-            $offset = $nextOffset;
-        }
-
-        return $offset;
-    }
-
-
-    /**
-     * Consume exactly one argument, if possible.
-     *
-     * Argument types:
-     *
-     * 1. Optional whitespace and [...], then {...}.
-     * 2. Optional whitespace and [...], then one digit.
-     * 3. Whitespace and/or [...], then one character.
-     *
-     * The parser binds none of the undelimited forms -- \'e leaves the e a sibling --
-     * so types 2 and 3 remain this class's own reading.
-     */
-    private static function consumeArgument(
-        string $source,
-        array $index,
-        int $offset
-    ): int {
-        $length = strlen($source);
-
-        $prefixEnd = self::consumeOptionalPrefix($source, $index, $offset);
-
-        /*
-         * Type 1: {...}
-         */
-        if ($prefixEnd < $length && $source[$prefixEnd] === '{') {
-            $end = $index['groups'][$prefixEnd] ?? NULL;
-
-            if ($end !== NULL) {
-                return $end;
+            if (isset($index['groups'][$offset])) {
+                $offset = $index['groups'][$offset];
+                continue;
             }
-        }
 
-        /*
-         * Type 2: one digit.
-         */
-        if ($prefixEnd < $length && ctype_digit($source[$prefixEnd])) {
-            return $prefixEnd + 1;
-        }
-
-        /*
-         * Type 3: a prefix that must be there, then one character.
-         */
-        $prefixEnd = self::consumeMandatoryPrefix($source, $index, $offset);
-
-        if ($prefixEnd !== NULL && $prefixEnd < $length) {
-            return $prefixEnd + 1;
-        }
-
-        return $offset;
-    }
-
-
-    /**
-     * Consume optional whitespace and an optional [...] group.
-     */
-    private static function consumeOptionalPrefix(
-        string $source,
-        array $index,
-        int $offset
-    ): int {
-        $length = strlen($source);
-
-        while ($offset < $length && ctype_space($source[$offset])) {
-            ++$offset;
-        }
-
-        if ($offset < $length && $source[$offset] === '[') {
-            $end = self::balancedBracket($source, $index, $offset);
-
-            if ($end !== NULL) {
-                $offset = $end;
+            if (isset($index['commands'][$offset])) {
+                $offset = $index['commands'][$offset]['nameEnd'];
+                continue;
             }
+
+            $points[] = $offset;
+            $offset += self::characterWidth($source, $offset);
         }
 
-        return $offset;
+        return $points;
     }
 
 
     /**
-     * Consume whitespace and an optional [...] group, in that order.
+     * The length in bytes of the character at $offset.
      *
-     * At least one of the two must be there, which is what keeps \fooX from reading
-     * the X as an argument. They are a sequence and not alternatives: a space before
-     * the bracket must not cost the macro its optional argument.
+     * A byte that starts no valid sequence is a character of its own, so a source
+     * the parser accepted but that is not utf-8 still tokenizes.
      */
-    private static function consumeMandatoryPrefix(
-        string $source,
-        array $index,
-        int $offset
-    ): ?int {
-        $length = strlen($source);
-
-        $start = $offset;
-
-        while ($offset < $length && ctype_space($source[$offset])) {
-            ++$offset;
-        }
-
-        $found = $offset > $start;
-
-        if ($offset < $length && $source[$offset] === '[') {
-            $end = self::balancedBracket($source, $index, $offset);
-
-            if ($end !== NULL) {
-                $offset = $end;
-                $found = true;
-            }
-        }
-
-        return $found ? $offset : NULL;
-    }
-
-
-    /**
-     * The end of the [...] group at $offset, as the parser bound it.
-     *
-     * A bracket the parser left as text is not a group: the arity pass then reads it
-     * as the single character it is, which is what the page shows.
-     */
-    private static function balancedBracket(string $source, array $index, int $offset): ?int
+    private static function characterWidth(string $source, int $offset): int
     {
-        return $index['groups'][$offset] ?? NULL;
+        $byte = ord($source[$offset]);
+
+        $width = match (true) {
+            $byte >= 0xF0 => 4,
+            $byte >= 0xE0 => 3,
+            $byte >= 0xC0 => 2,
+            default => 1,
+        };
+
+        return mb_check_encoding(substr($source, $offset, $width), 'UTF-8') ? $width : 1;
+    }
+
+
+    /**
+     * Skip what stands between a command and its argument without printing.
+     */
+    private static function skipBlanks(string $source, array $index, int $offset): int
+    {
+        $length = strlen($source);
+
+        while ($offset < $length) {
+
+            if (ctype_space($source[$offset])) {
+                ++$offset;
+                continue;
+            }
+
+            if (isset($index['comments'][$offset])) {
+                $offset = $index['comments'][$offset];
+                continue;
+            }
+
+            break;
+        }
+
+        return $offset;
     }
 }
