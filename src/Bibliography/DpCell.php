@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Modules\Bibliography;
+namespace Dagstuhl\Latex\Bibliography;
 
 class DpCell
 {
