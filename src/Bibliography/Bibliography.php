@@ -255,13 +255,111 @@ class Bibliography
                 if ($referenceSource === self::REFERENCE_SOURCE_BBL) {
                     $references = $this->bblFile->getReferences(false);
                 }
-                elseif ($referenceSource !== self::REFERENCE_SOURCE_PDF) {
-                    // TODO:
+                elseif ($referenceSource === self::REFERENCE_SOURCE_PDF) {
+                    $references = array_map(
+                        fn(Reference $reference): array => $reference->toArray(true),
+                        $this->getReferencesFromPage($this->bblFile->getReferences())
+                    );
                 }
                 break;
         }
 
         return $references;
+    }
+
+    /*
+     * The same references, with every text the page can account for read off the page.
+     *
+     * What the bbl already settled is kept: the order, the key, the url and its type
+     * are read from the source and owe nothing to the typesetter, and a reference the
+     * page cannot account for keeps the text it came in with. So this never returns
+     * less than it was given, and with no compiled pdf it returns exactly that.
+     *
+     * @param Reference[] $references
+     * @return Reference[]
+     */
+    public function getReferencesFromPage(array $references, ?string $pdfPath = NULL): array
+    {
+        $entries = [];
+
+        foreach ($references as $reference) {
+            $entries[$reference->order - 1] = $reference->internalData['originalString'] ?? '';
+        }
+
+        ksort($entries);
+
+        $printed = (new PdfTextExtractor())->getPdfTokens(
+            $pdfPath ?? $this->latexFile->getPath('pdf'),
+            $entries
+        );
+
+        return array_map(function (Reference $reference) use ($printed): Reference {
+
+            $resolved = $this->resolve(
+                $reference->internalData['originalString'] ?? '',
+                implode(' ', $printed[$reference->order] ?? [])
+            );
+
+            return $resolved === NULL
+                ? $reference
+                : new Reference(
+                    $reference->order,
+                    $resolved,
+                    $reference->url,
+                    $reference->urlType,
+                    $reference->bibKey,
+                    $reference->internalData
+                );
+        }, $references);
+    }
+
+    /*
+     * The cheapest mapping the accounting accepts, or nothing.
+     *
+     * An entry can be read more than one way, because a macro the tokenizer does not
+     * know could take any of several argument counts. Each reading is aligned on its
+     * own and the cheapest one that explains every token the typesetter had in hand
+     * wins. Where none does, the caller keeps what the bbl gave it.
+     */
+    private function resolve(string $entry, string $printed): ?string
+    {
+        if ($entry === '' OR $printed === '') {
+            return NULL;
+        }
+
+        $resolver = new MacroResolver();
+        $mappings = [];
+
+        foreach (BblTokenizer::tokenize($entry) as $tokens) {
+            $mappings[] = $resolver->resolveMacros($tokens, $printed);
+        }
+
+        usort($mappings, fn(array $a, array $b): int => $a[0]->cost <=> $b[0]->cost);
+
+        foreach ($mappings as [ $cell, $mapping ]) {
+
+            if ($resolver->isValidMapping($mapping)) {
+                return $this->converted($resolver->toString($mapping));
+            }
+        }
+
+        return NULL;
+    }
+
+    /*
+     * The tail of the bbl reader, which a resolved reference has not been through.
+     *
+     * It is the printed text with the source's math put back, so it still needs the
+     * math conversion and the macro normalization that gave every other reference
+     * its shape.
+     */
+    private function converted(string $text): string
+    {
+        $meta = new MetadataString($text, $this->latexFile);
+
+        $meta->expandMacros(true)->expandMacros(true)->normalizeMacro(true);
+
+        return StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()));
     }
 
     public function getBibStyle(): string
