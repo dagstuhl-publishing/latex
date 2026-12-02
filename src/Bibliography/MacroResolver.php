@@ -1,0 +1,530 @@
+<?php
+
+namespace App\Modules\Bibliography;
+
+/*
+The edit-distance resolver: the cheapest mapping of a bbl entry's tokens onto the
+text the page shows, and the accounting that says whether that mapping explains
+every token the typesetter had in hand.
+*/
+class MacroResolver
+{
+    public const EQUIVALENT_CHARACTERS = [
+        'dash' => [ '-', '–', '—', '−', '‐', '‑', '--', '---' ],
+        'apostrophe' => [ "'", '’', '‘', 'ʼ', '`' ],
+        'quote' => [ '"', '“', '”', '„', '``', "''" ],
+        'space' => [ ' ', ' ', ' ', ' ', '~' ]
+    ];
+
+    /*
+     * Characters the source spells out and the page never shows.
+     *
+     * A soft hyphen is TeX's \-, a place the word may break; where the line does not
+     * break there nothing is printed, and the extractor gives the word back whole.
+     */
+    private const INVISIBLE_CHARACTERS = [ "\u{00AD}" ];
+
+    private const MACROS_BY_ARGUMENT_COUNT = BblTokenizer::MACROS_BY_ARGUMENT_COUNT;
+
+    /*
+     * Control sequences that set no glyph of their own.
+     *
+     * What such a macro shows on the page comes from its argument, which the source
+     * spells out in tokens of its own. A free replace would let one of them stand in
+     * for printed text that nothing in the source accounts for, so they are denied it
+     * and have to take a deletion. A macro absent from this list may still expand to
+     * text the source never spells out -- \LNCS and friends are defined per paper --
+     * and keeps the free replace that recovers it from the page.
+     */
+    private const GLYPHLESS_MACROS = [
+        '\\newblock', '\\bibitem', '\\linebreak', '\\mbox', '\\path', '\\url', '\\href',
+        '\\(', '\\)', '\\[', '\\]',
+        '\\em', '\\emph', '\\underline', '\\textsuperscript', '\\textsubscript',
+        '\\bf', '\\it', '\\rm', '\\tt', '\\sc', '\\sl', '\\sf',
+        '\\textbf', '\\textit', '\\textrm', '\\texttt', '\\textsc', '\\textsl',
+        '\\textsf', '\\textmd', '\\textup', '\\textnormal',
+        '\\mathbb', '\\mathcal', '\\mathrm', '\\mathbf', '\\mathit', '\\mathsf', '\\mathtt'
+    ];
+
+    private function pathString($grid, $j, $i, $pdf, $srcTokens) {
+
+        $cell = $grid[$j][$i];
+        $s = $cell->operation;
+
+        $srcToken = $i > 0 ? $srcTokens[$i-1] : '-';
+        $pdfToken = mb_substr($pdf, $j - $cell->pdfTokenLength, $cell->pdfTokenLength);
+
+        if ($s === DpCell::OP_NOOP) {
+            return '';
+        }
+
+        if ($s === DpCell::OP_INSERT) {
+            $s .= ' ['.$pdfToken.']';
+        } elseif ($s === DpCell::OP_DELETE) {
+            $s .= ' ['.$srcToken.']';
+        } else {
+            $s .= ' ['.$srcToken.'] <-> ['.$pdfToken.']';
+        }
+
+        $j -= $cell->pdfTokenLength;
+        $i -= $cell->srcTokenLength;
+
+        if ($j >= 0 AND $i >= 0 AND ($j !== 0 OR $i !== 0)) {
+            $s = $this->pathString($grid, $j, $i, $pdf, $srcTokens) . ' ' . $s;
+        }
+
+        return $s;
+    }
+
+    private function &getPath($grid, $j, $i, $pdf, $srcTokens): array
+    {
+        if ($j === 0 AND $i === 0) {
+            $cells = [];
+            return $cells;
+        } else {
+            $cell = $grid[$j][$i];
+
+            $srcToken = $i > 0 ? $srcTokens[$i - 1] : '';
+            $pdfToken = mb_substr($pdf, $j - $cell->pdfTokenLength, $cell->pdfTokenLength);
+
+            $cells = $this->getPath($grid, $j - $cell->pdfTokenLength, $i - $cell->srcTokenLength, $pdf, $srcTokens);
+            $cells[] = [$srcToken, $pdfToken, $cell->operation];
+            return $cells;
+        }
+    }
+
+    public function resolveMacros($srcTokens, $pdf): array {
+        # dynamic programming algorithm to compute edit distance
+        $grid = [];
+        for ($j = 0; $j <= mb_strlen($pdf); $j++) {
+            for ($i = 0; $i <= count($srcTokens); $i++) {
+                $grid[$j][$i] = new DpCell();
+            }
+        }
+        for ($j = 1; $j <= mb_strlen($pdf); $j++) {
+            $grid[$j][0] = new DpCell($j, $j, 0, DpCell::OP_INSERT);
+        }
+        $demanding = $this->getDemandingTokens($srcTokens);
+        $deleteCosts = $this->getDeleteCosts($srcTokens);
+
+        $deleteCost = 0;
+        $deleteFlaws = 0;
+        for ($i = 1; $i <= count($srcTokens); $i++) {
+            $srcToken = $srcTokens[$i - 1];
+
+            $deleteCost += $deleteCosts[$i - 1];
+
+            if ($demanding[$i - 1]) {
+                $deleteFlaws++;
+            }
+
+            $grid[0][$i] = new DpCell($deleteCost, 0, 1, DpCell::OP_DELETE, $deleteFlaws);
+        }
+
+        for ($i = 1; $i <= count($srcTokens); $i++) {
+            $srcToken = $srcTokens[$i - 1];
+            $srcTokenLength = mb_strlen($srcToken);
+            $isGlyphless = in_array($srcToken, self::GLYPHLESS_MACROS, true);
+            $bestInsertKey = PHP_INT_MAX;
+            $bestInsertFlaws = PHP_INT_MAX;
+            $bestInsertK = 0;
+            $bestFreeCost = PHP_INT_MAX;
+            $bestFreeFlaws = PHP_INT_MAX;
+            $bestFreeK = 0;
+
+            for ($j = 1; $j <= mb_strlen($pdf); $j++) {
+                $matchType = DpCell::OP_MATCH;
+                $matchLength = $srcTokenLength;
+                $tokensMatch = ($j >= $srcTokenLength and
+                    (trim($srcToken) === trim(mb_substr($pdf, $j - $srcTokenLength, $srcTokenLength))));
+
+                if (!$tokensMatch) {
+                    foreach (static::EQUIVALENT_CHARACTERS as $key => $equivalentCharacters) {
+                        if (in_array($srcToken, $equivalentCharacters)) {
+                            foreach ($equivalentCharacters as $eqChar) {
+                                $eqCharLength = mb_strlen($eqChar);
+                                if ($j - $eqCharLength >= 0) {
+                                    if (mb_substr($pdf, $j - $eqCharLength, $eqCharLength) === $eqChar) {
+                                        $tokensMatch = true;
+                                        $matchLength = $eqCharLength;
+                                        break;
+                                    }
+                                }
+                            }
+                            if ($tokensMatch) {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                /*
+                 * The best span to insert or to replace, without looking at every span.
+                 *
+                 * An insert over [k, j) costs grid[k][i] + (j - k), which is (grid[k][i] - k)
+                 * plus a term the candidates share, so the winner does not depend on j and a
+                 * running minimum carries it from one column to the next. A macro replaces any
+                 * span for nothing, so there the running minimum is over grid[k][i - 1] alone.
+                 * Anything else has to spell the span out, which fixes its length, so there is
+                 * one candidate to test. Ties keep the shortest span, as the backward scan did.
+                 */
+                $k = $j - 1;
+
+                $insertKey = $grid[$k][$i]->cost - $k;
+                $insertFlaws = $grid[$k][$i]->unaccounted;
+                if ($insertKey < $bestInsertKey
+                    OR ($insertKey == $bestInsertKey AND $insertFlaws <= $bestInsertFlaws)) {
+                    $bestInsertKey = $insertKey;
+                    $bestInsertFlaws = $insertFlaws;
+                    $bestInsertK = $k;
+                }
+
+                $freeCost = $grid[$k][$i - 1]->cost;
+                $freeFlaws = $grid[$k][$i - 1]->unaccounted;
+                if ($freeCost < $bestFreeCost
+                    OR ($freeCost == $bestFreeCost AND $freeFlaws <= $bestFreeFlaws)) {
+                    $bestFreeCost = $freeCost;
+                    $bestFreeFlaws = $freeFlaws;
+                    $bestFreeK = $k;
+                }
+
+                $bestTotalInsertCost = $bestInsertKey + $j;
+                $bestTotalInsertFlaws = $bestInsertFlaws;
+                $bestTotalInsertLength = $j - $bestInsertK;
+
+                $bestTotalReplaceCost = PHP_INT_MAX;
+                $bestTotalReplaceFlaws = PHP_INT_MAX;
+                $bestTotalReplaceLength = 0;
+
+                if ($isGlyphless) {
+                    // no replacement: a macro that sets no glyph has to be deleted
+                } elseif (str_starts_with($srcToken, '\\')) {
+                    $bestTotalReplaceCost = $bestFreeCost;
+                    $bestTotalReplaceFlaws = $bestFreeFlaws;
+                    $bestTotalReplaceLength = $j - $bestFreeK;
+                } else {
+                    $spanStart = $j - $srcTokenLength;
+                    if ($spanStart >= 0 AND $spanStart < $j
+                        AND mb_substr($pdf, $spanStart, $srcTokenLength) === $srcToken) {
+                        $bestTotalReplaceCost = $grid[$spanStart][$i - 1]->cost + $srcTokenLength;
+                        $bestTotalReplaceFlaws = $grid[$spanStart][$i - 1]->unaccounted;
+                        $bestTotalReplaceLength = $srcTokenLength;
+                    }
+                }
+
+                $deleteCost = $deleteCosts[$i - 1];
+
+                // An insert consumes no source token, so it leaves nothing newly unexplained.
+                $flaw = $demanding[$i - 1] ? 1 : 0;
+
+                $insertion = [$bestTotalInsertCost, DpCell::OP_INSERT, $bestTotalInsertFlaws];
+                $deletion = [
+                    $grid[$j][$i - 1]->cost + $deleteCost,
+                    DpCell::OP_DELETE,
+                    $grid[$j][$i - 1]->unaccounted + $flaw,
+                ];
+                $match = $tokensMatch
+                    ? [
+                        $grid[$j - $matchLength][$i - 1]->cost,
+                        $matchType,
+                        $grid[$j - $matchLength][$i - 1]->unaccounted,
+                    ]
+                    : [$bestTotalReplaceCost, DpCell::OP_REPLACE, $bestTotalReplaceFlaws + $flaw];
+
+                $cellArray = $this->isBetter($deletion, $match) ? $deletion : $match;
+                $cellArray = $this->isBetter($insertion, $cellArray) ? $insertion : $cellArray;
+
+                $cell = $grid[$j][$i];
+                $cell->cost = $cellArray[0];
+                $cell->operation = $cellArray[1];
+                $cell->unaccounted = $cellArray[2];
+                if ($cell->operation === DpCell::OP_INSERT) {
+                    $cell->srcTokenLength = 0;
+                    $cell->pdfTokenLength = $bestTotalInsertLength;
+                } else {
+                    if ($cell->operation === DpCell::OP_DELETE) {
+                        $cell->pdfTokenLength = 0;
+                    } else {
+                        $cell->pdfTokenLength = $tokensMatch ? $matchLength : $bestTotalReplaceLength;
+                    }
+                }
+
+//                echo "\033[1mpdfToken($j): ["
+//                    . mb_substr($pdf, $j - max(1, $cell->pdfTokenLength), max(1, $cell->pdfTokenLength))
+//                    . "], srcToken($i): [$srcToken], currentMacro: [$currentMacro]\033[0m\n";
+//                echo "- insertCost:  $insertCost | $insertion[0]\n";
+//                echo "- deleteCost:  $deleteCost | $deletion[0]\n";
+//                if ($tokensMatch) {
+//                    echo "- matchCost:   0 | $match[0]\n";
+//                } else {
+//                    echo "- replaceCost: $replaceCost | $match[0]\n";
+//                }
+//
+//                echo "==> $j,$i: " . $grid[$j][$i]->cost . ' ' . $grid[$j][$i]->operation . "\n\n";
+//                echo $grid[$j][$i]->cost . ' [ ' . $this->pathString($grid, $j, $i, $pdf, $srcTokens) . " ]\n\n";
+            }
+        }
+
+//        echo "\033[1m"
+//            . "Final result: \n" . $this->pathString($grid, mb_strlen($pdf), count($srcTokens), $pdf, $srcTokens)
+//            . "\033[0m\n\n";
+
+        return [
+            $grid[mb_strlen($pdf)][count($srcTokens)],
+            $this->getPath($grid, mb_strlen($pdf), count($srcTokens), $pdf, $srcTokens)
+        ];
+    }
+
+    public function isValidMapping(array $mapping): bool
+    {
+        return $this->getUnaccountedTokens($mapping) === [];
+    }
+
+    /*
+     * The source tokens a mapping leaves unexplained.
+     *
+     * An insert consumes no source token, so its row carries a neighbour's text and
+     * is passed over: counting it would condemn a token that matched.
+     */
+    private function getUnaccountedTokens(array $mapping): array
+    {
+        $rows = array_values(array_filter(
+            $mapping,
+            fn(array $row): bool => $row[2] !== DpCell::OP_INSERT));
+
+        $demanding = $this->getDemandingTokens(array_column($rows, 0));
+
+        $unaccounted = [];
+
+        foreach ($rows as $index => [$srcToken, $pdfToken, $operation]) {
+            if ($demanding[$index] AND $operation !== DpCell::OP_MATCH) {
+                $unaccounted[] = $srcToken;
+            }
+        }
+
+        return $unaccounted;
+    }
+
+    /*
+     * What deleting each source token costs, in the order they stand.
+     *
+     * A macro, a brace, and the whitespace a macro swallows all print nothing, so
+     * losing them costs nothing. Which whitespace a macro swallows depends on how many
+     * arguments it is still owed, so this walks the tokens rather than judging them one
+     * at a time -- and that is why the first column of the grid, filled before any of
+     * that is known, cannot price a deletion for itself.
+     *
+     * The argument count is kept at brace level 0, where a group counts as one argument,
+     * so inside {\em ...} there is no macro in hand. TeX skips what follows a control
+     * word wherever it stands, though, so that case is settled from the token before.
+     */
+    private function getDeleteCosts(array $srcTokens): array
+    {
+        $costs = [];
+
+        $currentMacro = '';
+        $expectedMacroArgs = -1;
+        $macroArgs = 0;
+        $parenContext = [];
+        $previous = '';
+
+        foreach ($srcTokens as $index => $srcToken) {
+
+            $costs[$index] = (
+                str_starts_with($srcToken, '\\')
+                or $srcToken === '{'
+                or $srcToken === '}'
+                or in_array($srcToken, self::INVISIBLE_CHARACTERS, true)
+                or (trim($srcToken) === ''
+                    and ($currentMacro !== ''
+                        or preg_match('/\\A\\\\[A-Za-z]+\\z/', $previous) === 1))
+            ) ? 0 : mb_strlen($srcToken);
+
+            if (trim($srcToken) !== '') {
+                $previous = $srcToken;
+            }
+
+            if (str_starts_with($srcToken, '\\') and empty($parenContext)) {
+                $currentMacro = $srcToken;
+                $macroArgs = 0;
+                $expectedMacroArgs = -1;
+
+                foreach (self::MACROS_BY_ARGUMENT_COUNT as $arity => $macros) {
+                    if (in_array($currentMacro, $macros)) {
+                        $expectedMacroArgs = $arity;
+                        break;
+                    }
+                }
+            } else if ($currentMacro !== '' and empty($parenContext) and trim($srcToken) !== '') {
+                $macroArgs += strlen(trim($srcToken));
+
+                if ($expectedMacroArgs > -1 and $expectedMacroArgs < $macroArgs) {
+                    $currentMacro = '';
+                }
+            }
+
+            if ($srcToken === '[' or $srcToken === '{') {
+                $parenContext[] = $srcToken;
+            } elseif (
+                ($srcToken === ']' and end($parenContext) === '[')
+                or ($srcToken === '}' and end($parenContext) === '{')
+            ) {
+                array_pop($parenContext);
+                $macroArgs++;
+            }
+        }
+
+        return $costs;
+    }
+
+    /*
+     * Which source tokens the page has to show for a mapping to explain them.
+     *
+     * One pass, carrying the state the macro case used to walk forward for: how many
+     * arguments the macro in hand may still claim, and how deep inside one we are.
+     * Exempt whatever the mapping does with it is the rest: whatever a macro swallowed,
+     * and whatever never reaches the page -- the braces, and the whitespace TeX drops
+     * after a control word, at the head of a continuation line and between the spaces
+     * it collapses.
+     *
+     * None of that state reads the mapping, so the question is settled before the grid
+     * is filled and the answer can ride along in the cost.
+     */
+    private function getDemandingTokens(array $srcTokens): array
+    {
+        $demanding = [];
+
+        $inMath = false;
+        $pending = 0;
+        $frames = [];
+        $inArgument = 0;
+
+        foreach ($srcTokens as $index => $srcToken) {
+
+            $demanding[$index] = false;
+
+            if ($srcToken === '$') {
+                $inMath = !$inMath;
+                continue;
+            }
+
+            if ($inMath OR trim($srcToken) === '') {
+                continue;
+            }
+
+            if (in_array($srcToken, self::INVISIBLE_CHARACTERS, true)) {
+                continue;
+            }
+
+            if (str_starts_with($srcToken, '\\')) {
+                $pending = $this->getArgumentCount($srcToken);
+                continue;
+            }
+
+            /*
+             * One frame per open group, so a macro inside a group does not lose it.
+             *
+             * A group opened while a macro still wants an argument is that argument, and
+             * what it holds is the macro's business rather than text the page owes us.
+             * Closing it hands back the count the macro had on the way in, one lower.
+             */
+            if ($srcToken === '{' OR $srcToken === '[') {
+                $isArgument = $pending > 0;
+                $frames[] = [ $isArgument, $pending ];
+                if ($isArgument) {
+                    $inArgument++;
+                }
+                $pending = 0;
+                continue;
+            }
+
+            if ($srcToken === '}' OR $srcToken === ']') {
+                if ($frames === []) {
+                    continue;
+                }
+                [ $isArgument, $outerPending ] = array_pop($frames);
+                if ($isArgument) {
+                    $inArgument--;
+                    $outerPending--;
+                }
+                $pending = $outerPending;
+                continue;
+            }
+
+            if ($inArgument > 0) {
+                continue;
+            }
+
+            if ($pending > 0) {
+                $pending--;
+                continue;
+            }
+
+            $demanding[$index] = true;
+        }
+
+        return $demanding;
+    }
+
+    /*
+     * Cost first, then the tokens the reading leaves unexplained.
+     *
+     * Two readings the page charges the same for are not equally good: the one that
+     * accounts for its own tokens is the one the typesetter actually had in hand.
+     */
+    private function isBetter(array $candidate, array $incumbent): bool
+    {
+        return $candidate[0] < $incumbent[0]
+            OR ($candidate[0] == $incumbent[0] AND $candidate[2] < $incumbent[2]);
+    }
+
+    private function getArgumentCount(string $macro): int
+    {
+        foreach (self::MACROS_BY_ARGUMENT_COUNT as $arity => $macros) {
+            if (in_array($macro, $macros, true)) {
+                return $arity;
+            }
+        }
+
+        return BblTokenizer::MAX_UNKNOWN_MACRO_ARGUMENTS;
+    }
+
+    public function toString(array $mapping, bool $debug = false): string
+    {
+        $s = '';
+
+        if ($debug) {
+            foreach ($mapping as [$srcToken, $pdfToken, $operation]) {
+                $s .= "  $operation ";
+                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_DELETE])) {
+                    $s .= "[$srcToken]";
+                }
+                if ($operation === DpCell::OP_MATCH || $operation === DpCell::OP_REPLACE) {
+                    $s .= " <-> ";
+                }
+                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
+                    $s .= "[$pdfToken]";
+                }
+            }
+
+            if (mb_strlen($s) > 2) {
+                $s = mb_substr($s, 2);
+            }
+        } else {
+            $inMath = false;
+            foreach ($mapping as $i => [$srcToken, $pdfToken, $operation]) {
+                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
+                    $s .= $pdfToken;
+                } elseif ($srcToken === '$') {
+                    $inMath = !$inMath;
+                    if (($inMath AND ($i + 1 >= count($mapping) OR $mapping[$i + 1][2] === DpCell::OP_MATCH)) OR
+                        (!$inMath AND ($i - 1 < 0 OR $mapping[$i - 1][2] === DpCell::OP_MATCH))) {
+                        $s .= $srcToken;
+                    }
+                }
+            }
+        }
+
+        return $s;
+    }
+}
