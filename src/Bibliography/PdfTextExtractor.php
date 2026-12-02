@@ -17,7 +17,7 @@ pdftotext gives every word a box; everything here is the work of turning those b
 back into reading order -- lines, columns, the bibliography's own region of the page,
 and the words a line break or a font change had split apart.
 */
-class PrintedText
+class PdfTextExtractor
 {
     private const LINE_TOLERANCE = 2.5;
     private const BIBLIOGRAPHY_HEADING = 'References';
