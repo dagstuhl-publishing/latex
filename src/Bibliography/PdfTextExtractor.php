@@ -2,7 +2,6 @@
 
 namespace App\Modules\Bibliography;
 
-use App\Modules\LatexV3\LatexFile;
 use Dagstuhl\Latex\LatexStructures\LatexMacro;
 use Dagstuhl\Latex\LatexStructures\LatexString;
 use Dagstuhl\Latex\Strings\MetadataString;
