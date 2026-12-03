@@ -96,7 +96,21 @@ class PdfTextExtractor
 
             $converted = $this->getConvertedEntry($entries[$number - 1] ?? '');
 
-            $squashed = $this->canonicalize(preg_replace('/\s+/', '', preg_replace('/\\\\[a-zA-Z]+|[{}]/', '', $converted)));
+            $stripped = preg_replace('/\\\\[a-zA-Z]+|[{}]/', '', $converted);
+
+            $squashed = $this->canonicalize(preg_replace('/\s+/', '', $stripped));
+
+            /*
+             * The entry as it was written, spacing and all, for the candidate that
+             * keeps its dash. Squashed, "bi- and" and "bi-and" are one string, so the
+             * two cannot be told apart and joining them spends the space between
+             * them. The conversion above is no help either: it sets its own spacing
+             * around a dash. Only the entry itself still knows.
+             */
+            $spaced = $this->canonicalize(preg_replace(
+                '/\s+/', ' ',
+                preg_replace('/\\\\[a-zA-Z]+|[{}$]/', '', $entries[$number - 1] ?? '')
+            ));
 
             $joined = [];
 
@@ -128,9 +142,14 @@ class PdfTextExtractor
 
                     $trimmed = preg_replace($this->getDashPattern(), '', $token);
 
-                    foreach ($trimmed === '' ? [] : [ $trimmed.$tokens[$i + 1], $token.$tokens[$i + 1] ] as $candidate) {
+                    $candidates = $trimmed === '' ? [] : [
+                        [ $trimmed.$tokens[$i + 1], $squashed ],
+                        [ $token.$tokens[$i + 1], $spaced ],
+                    ];
 
-                        if (str_contains($squashed, $this->canonicalize(preg_replace('/[^\w]+$/u', '', $candidate)))) {
+                    foreach ($candidates as [ $candidate, $haystack ]) {
+
+                        if (str_contains($haystack, $this->canonicalize(preg_replace('/[^\w]+$/u', '', $candidate)))) {
                             $token = $candidate;
                             $i++;
                             break;
@@ -521,6 +540,8 @@ class PdfTextExtractor
             $region[] = $lines[$index];
         }
 
+        $region = $this->removeDetachedBlocks($region, $threshold, $labelKeys);
+
         return $this->mergeSubLines($this->removeDetachedLines($region, $threshold), $median);
     }
 
@@ -621,6 +642,78 @@ class PdfTextExtractor
         }
 
         return abs($line[0]['x'] - $page['label']) < abs($line[0]['x'] - $page['continuation']);
+    }
+
+    /*
+     * A block the bibliography left behind, which is how a footnote gets in.
+     *
+     * removeDetachedLines() asks of each line whether a neighbour is close, so a run
+     * of foreign lines always survives: only its first line is detached, and the rest
+     * hold each other in. Asked of the run instead, a footnote is plain -- it opens
+     * with a gap far past the usual one and carries none of the numbers the entries
+     * are counted by.
+     *
+     * A run that opens at a page break is left alone however it looks: a reference
+     * can spill onto a fresh page and the next label follow much later, and that run
+     * carries no label either.
+     */
+    private function removeDetachedBlocks(array $lines, float $threshold, array $labelKeys): array
+    {
+        $runs = [];
+        $run = [];
+        $openedByGap = false;
+        $previous = NULL;
+
+        foreach ($lines as $line) {
+
+            $samePage = (
+                $previous !== NULL AND $previous[0]['page'] === $line[0]['page']
+            );
+
+            $breaks = (
+                $previous !== NULL
+                AND (!$samePage OR $line[0]['center'] - $previous[0]['center'] > $threshold)
+            );
+
+            if ($breaks AND $run !== []) {
+                $runs[] = [ $run, $openedByGap ];
+                $run = [];
+                $openedByGap = $samePage;
+            }
+
+            $run[] = $line;
+            $previous = $line;
+        }
+
+        if ($run !== []) {
+            $runs[] = [ $run, $openedByGap ];
+        }
+
+        $kept = [];
+
+        foreach ($runs as [ $lines, $afterGap ]) {
+
+            if ($afterGap AND !$this->carriesLabel($lines, $labelKeys)) {
+                continue;
+            }
+
+            foreach ($lines as $line) {
+                $kept[] = $line;
+            }
+        }
+
+        return $kept;
+    }
+
+    private function carriesLabel(array $lines, array $labelKeys): bool
+    {
+        foreach ($lines as $line) {
+            if (isset($labelKeys[$line[0]['page'].':'.$line[0]['center']])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function removeDetachedLines(array $lines, float $threshold): array
