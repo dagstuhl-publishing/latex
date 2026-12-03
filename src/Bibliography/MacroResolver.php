@@ -417,56 +417,6 @@ class MacroResolver
         return array_diff(array_unique($matches[0]), self::PAGE_NEUTRAL_MACROS) !== [];
     }
 
-    /*
-     * The math delimiters to write out, a pair at a time or not at all.
-     *
-     * A delimiter earns its place when the text beside it was matched rather than
-     * invented, which is a judgement about one end. Made at each end separately it
-     * produced one dollar without its partner -- over the corpus, every output that
-     * carried a dollar carried an odd number of them -- and a lone dollar is neither
-     * math the conversion downstream can read nor text anyone meant to print.
-     */
-    private function balancedDelimiters(array $mapping): array
-    {
-        $delimiters = [];
-        $inMath = false;
-        $opening = NULL;
-        $openingEarnsIt = false;
-
-        foreach ($mapping as $i => [ $srcToken, $pdfToken, $operation ]) {
-
-            if (in_array($operation, [ DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT ], true)) {
-                continue;
-            }
-
-            if ($srcToken !== '$' AND !in_array($srcToken, self::MATH_DELIMITERS, true)) {
-                continue;
-            }
-
-            $opens = $srcToken === '$' ? !$inMath : ($srcToken === '\\(' OR $srcToken === '\\[');
-            $inMath = $opens;
-
-            $earnsIt = $opens
-                ? ($i + 1 >= count($mapping) OR $mapping[$i + 1][2] === DpCell::OP_MATCH)
-                : ($i - 1 < 0 OR $mapping[$i - 1][2] === DpCell::OP_MATCH);
-
-            if ($opens) {
-                $opening = $i;
-                $openingEarnsIt = $earnsIt;
-                continue;
-            }
-
-            if ($opening !== NULL AND $openingEarnsIt AND $earnsIt) {
-                $delimiters[$opening] = true;
-                $delimiters[$i] = true;
-            }
-
-            $opening = NULL;
-        }
-
-        return $delimiters;
-    }
-
     public function isValidMapping(array $mapping): bool
     {
         return $this->getUnaccountedTokens($mapping) === [];
@@ -715,15 +665,43 @@ class MacroResolver
                 $s = mb_substr($s, 2);
             }
         } else {
-            $delimiters = $this->balancedDelimiters($mapping);
+            /*
+             * Outside math the page has the last word; inside it the source does.
+             *
+             * A formula is handed on exactly as the bbl spelled it, delimiters and
+             * all, so that the conversion downstream makes of it precisely what it
+             * makes of the bbl reader's own text. Taking the page's rendering here
+             * instead would mean our math had been through nothing, and no two
+             * routes to the same reference would agree on it.
+             */
+            $inMath = false;
 
-            foreach ($mapping as $i => [$srcToken, $pdfToken, $operation]) {
-                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
-                    $s .= $pdfToken;
-                } elseif (isset($delimiters[$i])) {
+            foreach ($mapping as [$srcToken, $pdfToken, $operation]) {
+
+                $delimiter = (
+                    $operation !== DpCell::OP_INSERT
+                    AND ($srcToken === '$' OR in_array($srcToken, self::MATH_DELIMITERS, true))
+                );
+
+                if ($delimiter) {
+                    $inMath = $srcToken === '$'
+                        ? !$inMath
+                        : ($srcToken === '\\(' OR $srcToken === '\\[');
 
                     // One spelling downstream, because reviseMath() reads dollars.
                     $s .= '$';
+                    continue;
+                }
+
+                if ($inMath) {
+                    if ($operation !== DpCell::OP_INSERT) {
+                        $s .= $srcToken;
+                    }
+                    continue;
+                }
+
+                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
+                    $s .= $pdfToken;
                 }
             }
         }

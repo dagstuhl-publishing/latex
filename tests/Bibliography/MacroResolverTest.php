@@ -5,6 +5,8 @@ namespace Dagstuhl\Latex\Tests\Bibliography;
 use Dagstuhl\Latex\Bibliography\BblTokenizer;
 use Dagstuhl\Latex\Bibliography\DpCell;
 use Dagstuhl\Latex\Bibliography\MacroResolver;
+use Dagstuhl\Latex\Strings\MetadataString;
+use Dagstuhl\Latex\Strings\StringHelper;
 use PHPUnit\Framework\TestCase;
 
 class MacroResolverTest extends TestCase
@@ -214,17 +216,43 @@ class MacroResolverTest extends TestCase
     }
 
     /*
-     * The opening dollar did not earn its place here -- \widetilde stands in for the
-     * accented letter, so the text beside it was not matched -- while the closing one
-     * did. Written per end, that leaves a dollar with no partner: neither math the
-     * conversion downstream can read, nor text anyone meant to print.
+     * Outside math the page has the last word, inside it the source does: a formula
+     * is handed on exactly as the bbl spelled it, so the conversion downstream makes
+     * of it precisely what it makes of the bbl reader's own text.
      */
-    public function testAMathDelimiterIsNeverWrittenWithoutItsPartner(): void
+    public function testAMathRegionIsHandedOnAsTheSourceSpelledIt(): void
     {
         $this->assertSame(
-            'Cuts in Õ(n²) time.',
+            'Cuts in $\\widetilde{O}(n^2)$ time.',
             $this->resolve('\\bibitem{k} Cuts in $\\widetilde{O}(n^2)$ time.', 'Cuts in Õ(n²) time.')
         );
+    }
+
+    public function testMathConvertsToWhatTheBblReaderProduces(): void
+    {
+        $convert = function (string $text): string {
+            $meta = new MetadataString($text);
+            $meta->expandMacros(true)->expandMacros(true)->normalizeMacro(true);
+
+            return StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()));
+        };
+
+        foreach ([
+            [ '\\bibitem{k} Over $x^2=1$ here.', 'Over x²=1 here.' ],
+            [ '\\bibitem{k} Cuts in $\\widetilde{O}(n^2)$ time.', 'Cuts in Õ(n²) time.' ],
+            [ '\\bibitem{k} In $O(\\log n \\cdot \\log\\log n)$ time.', 'In O(log n·log log n) time.' ],
+            [ '\\bibitem{k} Over \\(x^2=1\\) here.', 'Over x²=1 here.' ],
+        ] as [ $entry, $printed ]) {
+
+            $ours = $this->resolve($entry, $printed);
+            $this->assertNotNull($ours, $entry);
+
+            $this->assertSame(
+                $convert(preg_replace('/^\\\\bibitem\\{[^}]*\\}\\s*/', '', $entry)),
+                $convert($ours),
+                $entry
+            );
+        }
     }
 
     public function testMathDelimitersComeInPairs(): void
