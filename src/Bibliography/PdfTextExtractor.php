@@ -494,7 +494,19 @@ class PdfTextExtractor
         $region = array_slice($lines, $labels[1], $labels[$entryCount] - $labels[1] + 1);
         $median = $this->getMedianLineGap($region);
         $threshold = 2 * $median;
-        $columns = $this->getColumns($this->removeDetachedLines($region, $threshold));
+        $labelKeys = [];
+
+        foreach ($labels as $index) {
+            $label = $lines[$index][0];
+            $labelKeys[$label['page'].':'.$label['center']] = true;
+        }
+
+        $columns = $this->getColumns($this->removeDetachedLines($region, $threshold), $labelKeys);
+
+        $region = array_values(array_filter(
+            $region,
+            fn(array $line): bool => !$this->isMarginLine($line, $columns)
+        ));
 
         for ($index = $labels[$entryCount] + 1; isset($lines[$index]); $index++) {
 
@@ -555,12 +567,21 @@ class PdfTextExtractor
         return count($values) > 0 ? $values[intdiv(count($values), 2)] : INF;
     }
 
-    private function getColumns(array $lines): array
+    /*
+     * Where each page puts a label and where it puts the lines a label carries.
+     *
+     * Which lines are labels is known rather than guessed: they are the ones whose
+     * number continued the sequence, found when the region was located. Reading it
+     * off the first token instead counts a continuation that opens with a volume or
+     * a page number as a label, and in a bibliography that is common enough to drag
+     * the two columns together until they cannot be told apart.
+     */
+    private function getColumns(array $lines, array $labelKeys): array
     {
         $columns = [];
 
         foreach ($lines as $line) {
-            $kind = ctype_digit($line[0]['text']) ? 'label' : 'continuation';
+            $kind = isset($labelKeys[$line[0]['page'].':'.$line[0]['center']]) ? 'label' : 'continuation';
             $columns[$line[0]['page']][$kind][] = $line[0]['x'];
         }
 
@@ -568,6 +589,27 @@ class PdfTextExtractor
             fn(array $page): array => array_map(fn(array $positions): float => $this->getMedian($positions), $page),
             $columns
         );
+    }
+
+    /*
+     * A line that starts left of every column on its page, which no reference does.
+     *
+     * A running header sits inside the bibliography rather than after it, so the gap
+     * tests never reach it: it is the first line of its page, which gives it no gap
+     * above, and the reference beneath it is close, which keeps it. What gives it
+     * away is horizontal -- it is out in the margin, left of the labels and left of
+     * the lines they carry. A label is excused, since it defines the left column and
+     * would otherwise be measured against its own median.
+     */
+    private function isMarginLine(array $line, array $columns): bool
+    {
+        $page = $columns[$line[0]['page']] ?? [];
+
+        if (!isset($page['label'], $page['continuation']) OR ctype_digit($line[0]['text'])) {
+            return false;
+        }
+
+        return $line[0]['x'] < min($page['label'], $page['continuation']);
     }
 
     private function isOutsideBibliography(array $line, array $columns): bool
