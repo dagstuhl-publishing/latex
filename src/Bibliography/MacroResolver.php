@@ -65,9 +65,14 @@ class MacroResolver
      *
      * A macro missing from here costs an alignment we might not have needed, never a
      * wrong answer, which is why it does not have to be complete.
+     *
+     * \url, \href and \path set no glyph either and are still not here: the bbl
+     * reader rewrites them -- stripping \path, turning \arxiv into a url, appending
+     * "URL:" -- so what it prints and what the page prints are not the same text, and
+     * only an alignment can say so.
      */
     public const PAGE_NEUTRAL_MACROS = [
-        '\\newblock', '\\bibitem', '\\linebreak', '\\mbox', '\\path', '\\url', '\\href',
+        '\\newblock', '\\bibitem', '\\linebreak', '\\mbox',
         '\\em', '\\emph', '\\underline',
         '\\bf', '\\it', '\\rm', '\\tt', '\\sc', '\\sl', '\\sf',
         '\\textbf', '\\textit', '\\textrm', '\\texttt', '\\textsc', '\\textsl',

@@ -204,6 +204,20 @@ class MacroResolverTest extends TestCase
         $this->assertSame(DpCell::OP_MATCH, $this->operationOn($mapping, '_'));
     }
 
+    /*
+     * The bbl reader rewrites a link rather than printing it as the page does, so a
+     * reference carrying one is not something the source settles on its own.
+     */
+    public function testALinkMacroMakesAnEntryNeedThePage(): void
+    {
+        foreach ([ '\\url', '\\href', '\\path' ] as $macro) {
+            $this->assertTrue(
+                (new MacroResolver())->needsThePage('\\bibitem{k} See '.$macro.'{https://doi.org/10.1/2}.'),
+                $macro
+            );
+        }
+    }
+
     public function testEveryPageNeutralMacroIsAlsoGlyphless(): void
     {
         $glyphless = (new \ReflectionClass(MacroResolver::class))->getConstant('GLYPHLESS_MACROS');

@@ -287,6 +287,34 @@ class BblFile
      * @param string[][] $references
      * @return string[][]
      */
+    /*
+     * The last pass over a finished reference: the braces come off.
+     *
+     * Every reference goes through this, whether or not it cites another, so anything
+     * that arrives at a reference by another route has to end here too -- otherwise
+     * two spellings of the same reference differ by exactly these characters.
+     */
+    public static function finishedText(string $text): string
+    {
+        $text = str_replace('. {', '. ', $text);
+        $text = str_replace('}.', '.', $text);
+        $text = str_replace('},', ',', $text);
+        $text = str_replace('}:', ':', $text);
+
+        $text = str_replace(' {', ' ', $text);
+        $text = str_replace('} ', ' ', $text);
+
+        if (!str_contains($text, '\\{')) {
+            $text = str_replace('{', '', $text);
+        }
+
+        if (!str_contains($text, '\\}')) {
+            $text = str_replace('}', '', $text);
+        }
+
+        return $text;
+    }
+
     private function getRefsWithCorrectCrossRefs(array $references, bool $objects = true): array
     {
         foreach($references as $bibKey => $entry) {
@@ -331,24 +359,7 @@ class BblFile
             }
 
 
-            $correctCitedText = str_replace('. {','. ', $references[$bibKey]['text']);
-            $correctCitedText = str_replace('}.','.', $correctCitedText);
-            $correctCitedText = str_replace('},',',', $correctCitedText);
-            $correctCitedText = str_replace('}:',':', $correctCitedText);
-
-            $correctCitedText = str_replace(' {',' ', $correctCitedText);
-            $correctCitedText = str_replace('} ',' ', $correctCitedText);
-
-            //$correctCitedText = str_replace('}','', $correctCitedText);
-            //$correctCitedText = str_replace('}','', $correctCitedText);
-
-            if (!str_contains($correctCitedText, '\{')) {
-                $correctCitedText = str_replace('{', '', $correctCitedText);
-            }
-
-            if (!str_contains($correctCitedText, '\}')) {
-                $correctCitedText = str_replace('}', '', $correctCitedText);
-            }
+            $correctCitedText = self::finishedText($references[$bibKey]['text']);
 
             $references[$bibKey]['text'] = $correctCitedText;
 

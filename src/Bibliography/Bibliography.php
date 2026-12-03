@@ -288,6 +288,24 @@ class Bibliography
 
         ksort($entries);
 
+        /*
+         * No entry here can say anything the bbl does not already say, so there is
+         * nothing for the page to settle and no reason to read it. This is what
+         * saves the pdftotext run, which costs more than the alignments do.
+         */
+        $resolver = new MacroResolver();
+
+        foreach ($entries as $entry) {
+            if ($resolver->needsThePage($entry)) {
+                $needed = true;
+                break;
+            }
+        }
+
+        if (!isset($needed)) {
+            return $references;
+        }
+
         $printed = (new PdfTextExtractor())->getPdfTokens(
             $pdfPath ?? $this->latexFile->getPath('pdf'),
             $entries
@@ -328,6 +346,10 @@ class Bibliography
         }
 
         $resolver = new MacroResolver();
+
+        if (!$resolver->needsThePage($entry)) {
+            return NULL;
+        }
         $mappings = [];
 
         foreach (BblTokenizer::tokenize($entry) as $tokens) {
@@ -359,7 +381,9 @@ class Bibliography
 
         $meta->expandMacros(true)->expandMacros(true)->normalizeMacro(true);
 
-        return StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()));
+        return BblFile::finishedText(
+            StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()))
+        );
     }
 
     public function getBibStyle(): string
