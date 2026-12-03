@@ -95,6 +95,124 @@ class MacroResolverTest extends TestCase
         $this->assertSame(DpCell::OP_DELETE, $operation, 'a glyphless macro stood in for printed text');
     }
 
+    public function testAnEntryOfStructuralMacrosDoesNotNeedThePage(): void
+    {
+        $this->assertFalse(
+            (new MacroResolver())->needsThePage('\\bibitem{k} Smith, J. \\newblock A Title. 2020.')
+        );
+    }
+
+    /*
+     * The trap: a check for control words alone walks past \" and \', which are
+     * exactly where the page and the source spell a letter differently.
+     */
+    public function testAnAccentMakesAnEntryNeedThePage(): void
+    {
+        $this->assertTrue(
+            (new MacroResolver())->needsThePage('\\bibitem{k} L\\"owe, M. A Title.')
+        );
+    }
+
+    public function testAnUnknownMacroMakesAnEntryNeedThePage(): void
+    {
+        $this->assertTrue(
+            (new MacroResolver())->needsThePage('\\bibitem{k} In \\LNCS{}, 2020.')
+        );
+    }
+
+    /*
+     * \mathbb sets no glyph of its own, so it is in GLYPHLESS_MACROS -- but it
+     * decides which glyph appears, so it is not page-neutral.
+     */
+    public function testAMathFontMakesAnEntryNeedThePage(): void
+    {
+        $this->assertTrue(
+            (new MacroResolver())->needsThePage('\\bibitem{k} Over $\\mathbb{F}$, 2020.')
+        );
+    }
+
+    private function operationOn(array $mapping, string $srcToken): ?string
+    {
+        foreach ($mapping as [ $source, $printed, $operation ]) {
+            if ($source === $srcToken) {
+                return $operation;
+            }
+        }
+
+        return NULL;
+    }
+
+    public function testASupercriptDigitMatchesTheRaisedCharacterOnThePage(): void
+    {
+        $mapping = $this->mapping('\\bibitem{k} Over $x^2=1$ here.', 'Over x²=1 here.');
+
+        $this->assertNotNull($mapping);
+        $this->assertSame(DpCell::OP_MATCH, $this->operationOn($mapping, '2'));
+    }
+
+    public function testASubscriptDigitMatchesTheLoweredCharacterOnThePage(): void
+    {
+        $mapping = $this->mapping('\\bibitem{k} Over $a_1+a_2$ ok.', 'Over a₁+a₂ ok.');
+
+        $this->assertNotNull($mapping);
+        $this->assertSame(DpCell::OP_MATCH, $this->operationOn($mapping, '1'));
+    }
+
+    /*
+     * The tokenizer reads a run of digits as one token, so ^{500} has to match three
+     * raised characters at once or not at all.
+     */
+    public function testARunOfDigitsMatchesTheRaisedRunOnThePage(): void
+    {
+        $mapping = $this->mapping('\\bibitem{k} Over $m^{500}$ ok.', 'Over m⁵⁰⁰ ok.');
+
+        $this->assertNotNull($mapping);
+        $this->assertSame(DpCell::OP_MATCH, $this->operationOn($mapping, '500'));
+    }
+
+    /*
+     * The underscore is invisible so that a_1 can reach the lowered character, which
+     * must not stop a literal underscore in a doi from matching the one on the page.
+     */
+    /*
+     * \( and \) delimit math, so what they enclose is not owed by the page and what
+     * follows them is. Read as ordinary macros instead, they take the most arguments
+     * they might, and the words after a formula stop being owed by anyone.
+     */
+    public function testWordsAfterBracketMathAreStillOwedByThePage(): void
+    {
+        $this->assertNull(
+            $this->resolve('\\bibitem{k} Over \\(x\\) here.', 'Over x.')
+        );
+    }
+
+    public function testBothSpellingsOfMathAccountTheSame(): void
+    {
+        $this->assertSame(
+            $this->resolve('\\bibitem{k} Over $x^2=1$ here.', 'Over x²=1 here.'),
+            $this->resolve('\\bibitem{k} Over \\(x^2=1\\) here.', 'Over x²=1 here.')
+        );
+    }
+
+    public function testALiteralUnderscoreStillMatches(): void
+    {
+        $mapping = $this->mapping('\\bibitem{k} doi 10.1007/x_23.', 'doi 10.1007/x_23.');
+
+        $this->assertNotNull($mapping);
+        $this->assertSame(DpCell::OP_MATCH, $this->operationOn($mapping, '_'));
+    }
+
+    public function testEveryPageNeutralMacroIsAlsoGlyphless(): void
+    {
+        $glyphless = (new \ReflectionClass(MacroResolver::class))->getConstant('GLYPHLESS_MACROS');
+
+        $this->assertSame(
+            [],
+            array_values(array_diff(MacroResolver::PAGE_NEUTRAL_MACROS, $glyphless)),
+            'a page-neutral macro is not in the deny-list'
+        );
+    }
+
     public function testAReferenceThePageCannotAccountForIsRefused(): void
     {
         $this->assertNull(

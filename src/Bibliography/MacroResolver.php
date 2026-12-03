@@ -24,6 +24,56 @@ class MacroResolver
      */
     private const INVISIBLE_CHARACTERS = [ "\u{00AD}" ];
 
+    /*
+     * The three spellings of one character: as the source writes it, raised, lowered.
+     *
+     * The extractor reads a raised glyph off the page as the unicode superscript, so
+     * the page says x squared where the source says x^2. The caret and the underscore
+     * are invisible above, which leaves the digit to be matched, and this is what it
+     * is allowed to match. Built from the same characters PdfTextExtractor raises and
+     * lowers; a base character absent from one of those tables simply has no entry.
+     */
+    private const MATH_DELIMITERS = [ '\\(', '\\)', '\\[', '\\]' ];
+
+    private const RAISED = 1;
+    private const LOWERED = 2;
+
+    public const SCRIPT_CHARACTERS = [
+        [ '0', "\u{2070}", "\u{2080}" ], [ '1', "\u{00B9}", "\u{2081}" ],
+        [ '2', "\u{00B2}", "\u{2082}" ], [ '3', "\u{00B3}", "\u{2083}" ],
+        [ '4', "\u{2074}", "\u{2084}" ], [ '5', "\u{2075}", "\u{2085}" ],
+        [ '6', "\u{2076}", "\u{2086}" ], [ '7', "\u{2077}", "\u{2087}" ],
+        [ '8', "\u{2078}", "\u{2088}" ], [ '9', "\u{2079}", "\u{2089}" ],
+        [ '+', "\u{207A}", "\u{208A}" ], [ '-', "\u{207B}", "\u{208B}" ],
+        [ '=', "\u{207C}", "\u{208C}" ], [ '(', "\u{207D}", "\u{208D}" ],
+        [ ')', "\u{207E}", "\u{208E}" ], [ 'n', "\u{207F}", "\u{2099}" ],
+        [ 'i', "\u{2071}" ],
+        [ 'a', "\u{2090}" ], [ 'e', "\u{2091}" ], [ 'o', "\u{2092}" ],
+        [ 'x', "\u{2093}" ], [ 'h', "\u{2095}" ], [ 'k', "\u{2096}" ],
+        [ 'l', "\u{2097}" ], [ 'm', "\u{2098}" ], [ 'p', "\u{209A}" ],
+        [ 's', "\u{209B}" ], [ 't', "\u{209C}" ]
+    ];
+
+    /*
+     * The macros whose presence tells us nothing about the page.
+     *
+     * Every one of them is in GLYPHLESS_MACROS, but not the other way round: the
+     * math fonts and the scripts set no glyph of their own either, and still decide
+     * which glyph appears -- \mathbb{F} is F in the source and a blackboard F on the
+     * page. An entry built only from the list below spells out everything the page
+     * can show of it, so there is nothing for an alignment to find.
+     *
+     * A macro missing from here costs an alignment we might not have needed, never a
+     * wrong answer, which is why it does not have to be complete.
+     */
+    public const PAGE_NEUTRAL_MACROS = [
+        '\\newblock', '\\bibitem', '\\linebreak', '\\mbox', '\\path', '\\url', '\\href',
+        '\\em', '\\emph', '\\underline',
+        '\\bf', '\\it', '\\rm', '\\tt', '\\sc', '\\sl', '\\sf',
+        '\\textbf', '\\textit', '\\textrm', '\\texttt', '\\textsc', '\\textsl',
+        '\\textsf', '\\textmd', '\\textup', '\\textnormal'
+    ];
+
     private const MACROS_BY_ARGUMENT_COUNT = BblTokenizer::MACROS_BY_ARGUMENT_COUNT;
 
     /*
@@ -149,6 +199,14 @@ class MacroResolver
             $trimmedSrc = trim($srcToken);
             $equivalents = [];
 
+            foreach ([ self::RAISED, self::LOWERED ] as $level) {
+
+                $script = $this->scriptForm($srcToken, $level);
+
+                if ($script !== NULL) {
+                    $equivalents[] = [ $script, mb_strlen($script) ];
+                }
+            }
             foreach (static::EQUIVALENT_CHARACTERS as $equivalentCharacters) {
                 if (in_array($srcToken, $equivalentCharacters)) {
                     foreach ($equivalentCharacters as $eqChar) {
@@ -308,6 +366,57 @@ class MacroResolver
         ];
     }
 
+    /*
+     * Whether this entry could say anything the bbl does not already say.
+     *
+     * Control symbols count: \" and \' are where a letter the page spells one way
+     * and the source another comes from, and a check that only looked for control
+     * words would walk straight past them.
+     */
+    /*
+     * The token as the page would show it raised or lowered, if it can show it so.
+     *
+     * A whole token at once, because the tokenizer reads a run of digits as one: the
+     * source writes ^{500} and the page carries three raised characters. Any character
+     * the tables cannot raise or lower makes the whole form impossible, which is the
+     * honest answer -- a half-raised token is not something the page can print.
+     */
+    private function scriptForm(string $token, int $level): ?string
+    {
+        if ($token === '') {
+            return NULL;
+        }
+
+        $form = '';
+
+        foreach (mb_str_split($token) as $character) {
+
+            $script = NULL;
+
+            foreach (self::SCRIPT_CHARACTERS as $spellings) {
+                if ($spellings[0] === $character) {
+                    $script = $spellings[$level] ?? NULL;
+                    break;
+                }
+            }
+
+            if ($script === NULL) {
+                return NULL;
+            }
+
+            $form .= $script;
+        }
+
+        return $form;
+    }
+
+    public function needsThePage(string $entry): bool
+    {
+        preg_match_all('/\\\\([a-zA-Z]+|.)/su', $entry, $matches);
+
+        return array_diff(array_unique($matches[0]), self::PAGE_NEUTRAL_MACROS) !== [];
+    }
+
     public function isValidMapping(array $mapping): bool
     {
         return $this->getUnaccountedTokens($mapping) === [];
@@ -441,6 +550,18 @@ class MacroResolver
                 continue;
             }
 
+            /*
+             * \( opens what \) closes, where $ does both, and \[ \] are the same
+             * pair for display math. They have to be read here rather than below: a
+             * macro absent from the arity table is assumed to take the most arguments
+             * it could, so \) was claiming the words after a formula and excusing the
+             * page from showing them.
+             */
+            if (in_array($srcToken, self::MATH_DELIMITERS, true)) {
+                $inMath = ($srcToken === '\(' OR $srcToken === '\[');
+                continue;
+            }
+
             if ($inMath OR trim($srcToken) === '') {
                 continue;
             }
@@ -548,11 +669,16 @@ class MacroResolver
             foreach ($mapping as $i => [$srcToken, $pdfToken, $operation]) {
                 if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
                     $s .= $pdfToken;
-                } elseif ($srcToken === '$') {
-                    $inMath = !$inMath;
+                } elseif ($srcToken === '$' OR in_array($srcToken, self::MATH_DELIMITERS, true)) {
+
+                    // One spelling downstream, because reviseMath() reads dollars.
+                    $inMath = $srcToken === '$'
+                        ? !$inMath
+                        : ($srcToken === '\\(' OR $srcToken === '\\[');
+
                     if (($inMath AND ($i + 1 >= count($mapping) OR $mapping[$i + 1][2] === DpCell::OP_MATCH)) OR
                         (!$inMath AND ($i - 1 < 0 OR $mapping[$i - 1][2] === DpCell::OP_MATCH))) {
-                        $s .= $srcToken;
+                        $s .= '$';
                     }
                 }
             }
