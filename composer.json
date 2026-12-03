@@ -38,6 +38,7 @@
   "require": {
     "php": "^8.1",
     "ext-ctype": "*",
+    "ext-intl": "*",
     "ext-mbstring": "*",
     "ext-simplexml": "*",
     "ext-json": "*",
