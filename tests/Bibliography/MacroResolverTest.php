@@ -213,6 +213,36 @@ class MacroResolverTest extends TestCase
         );
     }
 
+    /*
+     * The opening dollar did not earn its place here -- \widetilde stands in for the
+     * accented letter, so the text beside it was not matched -- while the closing one
+     * did. Written per end, that leaves a dollar with no partner: neither math the
+     * conversion downstream can read, nor text anyone meant to print.
+     */
+    public function testAMathDelimiterIsNeverWrittenWithoutItsPartner(): void
+    {
+        $this->assertSame(
+            'Cuts in Õ(n²) time.',
+            $this->resolve('\\bibitem{k} Cuts in $\\widetilde{O}(n^2)$ time.', 'Cuts in Õ(n²) time.')
+        );
+    }
+
+    public function testMathDelimitersComeInPairs(): void
+    {
+        foreach ([
+            [ '\\bibitem{k} In $O(\\log n \\cdot \\log\\log n)$ time.', 'In O(log n·log log n) time.' ],
+            [ '\\bibitem{k} Two bases for $QMA_1$-completeness.', 'Two bases for QMA₁-completeness.' ],
+            [ '\\bibitem{k} Cuts in $\\widetilde{O}(n^2)$ time.', 'Cuts in Õ(n²) time.' ],
+            [ '\\bibitem{k} Over \\(x^2=1\\) here.', 'Over x²=1 here.' ],
+        ] as [ $entry, $printed ]) {
+
+            $text = $this->resolve($entry, $printed);
+
+            $this->assertNotNull($text, $entry);
+            $this->assertSame(0, substr_count($text, '$') % 2, "odd number of dollars in: $text");
+        }
+    }
+
     public function testAReferenceThePageCannotAccountForIsRefused(): void
     {
         $this->assertNull(

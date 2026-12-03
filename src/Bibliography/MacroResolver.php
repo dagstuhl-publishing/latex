@@ -417,6 +417,56 @@ class MacroResolver
         return array_diff(array_unique($matches[0]), self::PAGE_NEUTRAL_MACROS) !== [];
     }
 
+    /*
+     * The math delimiters to write out, a pair at a time or not at all.
+     *
+     * A delimiter earns its place when the text beside it was matched rather than
+     * invented, which is a judgement about one end. Made at each end separately it
+     * produced one dollar without its partner -- over the corpus, every output that
+     * carried a dollar carried an odd number of them -- and a lone dollar is neither
+     * math the conversion downstream can read nor text anyone meant to print.
+     */
+    private function balancedDelimiters(array $mapping): array
+    {
+        $delimiters = [];
+        $inMath = false;
+        $opening = NULL;
+        $openingEarnsIt = false;
+
+        foreach ($mapping as $i => [ $srcToken, $pdfToken, $operation ]) {
+
+            if (in_array($operation, [ DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT ], true)) {
+                continue;
+            }
+
+            if ($srcToken !== '$' AND !in_array($srcToken, self::MATH_DELIMITERS, true)) {
+                continue;
+            }
+
+            $opens = $srcToken === '$' ? !$inMath : ($srcToken === '\\(' OR $srcToken === '\\[');
+            $inMath = $opens;
+
+            $earnsIt = $opens
+                ? ($i + 1 >= count($mapping) OR $mapping[$i + 1][2] === DpCell::OP_MATCH)
+                : ($i - 1 < 0 OR $mapping[$i - 1][2] === DpCell::OP_MATCH);
+
+            if ($opens) {
+                $opening = $i;
+                $openingEarnsIt = $earnsIt;
+                continue;
+            }
+
+            if ($opening !== NULL AND $openingEarnsIt AND $earnsIt) {
+                $delimiters[$opening] = true;
+                $delimiters[$i] = true;
+            }
+
+            $opening = NULL;
+        }
+
+        return $delimiters;
+    }
+
     public function isValidMapping(array $mapping): bool
     {
         return $this->getUnaccountedTokens($mapping) === [];
@@ -665,21 +715,15 @@ class MacroResolver
                 $s = mb_substr($s, 2);
             }
         } else {
-            $inMath = false;
+            $delimiters = $this->balancedDelimiters($mapping);
+
             foreach ($mapping as $i => [$srcToken, $pdfToken, $operation]) {
                 if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
                     $s .= $pdfToken;
-                } elseif ($srcToken === '$' OR in_array($srcToken, self::MATH_DELIMITERS, true)) {
+                } elseif (isset($delimiters[$i])) {
 
                     // One spelling downstream, because reviseMath() reads dollars.
-                    $inMath = $srcToken === '$'
-                        ? !$inMath
-                        : ($srcToken === '\\(' OR $srcToken === '\\[');
-
-                    if (($inMath AND ($i + 1 >= count($mapping) OR $mapping[$i + 1][2] === DpCell::OP_MATCH)) OR
-                        (!$inMath AND ($i - 1 < 0 OR $mapping[$i - 1][2] === DpCell::OP_MATCH))) {
-                        $s .= '$';
-                    }
+                    $s .= '$';
                 }
             }
         }
