@@ -50,7 +50,7 @@ class PieceSearch
 
             if ($piece['kind'] !== 'text') { continue; }
 
-            $needle = trim($this->text->fold($piece['text']));
+            $needle = trim($this->text->searchable($piece['text']));
             if ($needle === '') { continue; }
 
             $lead = ($piece['text'] !== ltrim($piece['text']) OR $index === $first);

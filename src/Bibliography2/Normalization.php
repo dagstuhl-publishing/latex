@@ -36,21 +36,33 @@ class Normalization
     public function ligatures(string $text): string
     {
         /*
-         * Only what the scanner cannot see for itself.
+         * A ligature is left exactly as the bbl spelled it. MetadataString runs over
+         * the finished text anyway and is where --- becomes " - ", -- becomes "-" and
+         * the quote pairs become ascii quotes; spelling them here as the page prints
+         * them would put a dash in the output that the vendor never writes, in text
+         * the page was never asked about.
          *
-         * A macro is found by its backslash, so \& needs no rule here: it is a macro, and
-         * the page says what it produced. ~ and -- have no backslash, so they fall into
-         * the text, where a piece carrying one could never match the page.
+         * A tilde has no such route: it is not a ligature, nothing downstream turns it
+         * into a space, and the page shows a space. ~ is the accent macro's name when
+         * a backslash precedes it, so only a bare one is a space.
          */
-        $text = strtr($text, [ '---' => '—', '--' => '–', '``' => '“', "''" => '”' ]);
-
-        /* a tilde is a space, unless it is the accent macro, where it is the macro's name */
         return preg_replace('/(?<!\\\\)~/u', ' ', $text);
     }
     public function fold(string $text): string
     {
         return implode('', array_map(fn(string $c): string => self::FOLD[$c] ?? $c, mb_str_split($text)));
     }
+    /*
+     * What a piece is looked for as. fold() alone cannot do this: it maps one
+     * character to one character so that a position in the folded page is a position
+     * in the page, and a ligature is two or three characters standing for one glyph.
+     * Only the needle is folded this way -- the haystack keeps its lengths.
+     */
+    public function searchable(string $text): string
+    {
+        return $this->fold(strtr($text, [ '---' => '-', '--' => '-', '``' => '"', "''" => '"' ]));
+    }
+
     public function comparable(string $text): string
     {
         return $this->fold($this->ligatures($this->collapse($text)));

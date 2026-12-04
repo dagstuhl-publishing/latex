@@ -751,7 +751,18 @@ class MacroResolver
                 }
 
                 $afterMath = false;
-                $s .= $unanchored.$pdfToken;
+
+                /*
+                 * A ligature is handed on as the bbl spelled it, for the same reason a
+                 * formula is. The page shows the glyph it printed, but MetadataString
+                 * downstream is what turns -- into "-" and --- into " - ", and taking
+                 * the page's dash here would put a spelling in the finished reference
+                 * that the bbl reader never produces for the very same entry.
+                 */
+                $s .= $unanchored.(in_array($srcToken, BblTokenizer::LIGATURES, true)
+                    ? $srcToken
+                    : $pdfToken);
+
                 $unanchored = '';
             }
 

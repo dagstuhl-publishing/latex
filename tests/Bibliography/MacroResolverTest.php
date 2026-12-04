@@ -54,10 +54,15 @@ class MacroResolverTest extends TestCase
         );
     }
 
-    public function testASourceDoubleHyphenMatchesThePagesEnDash(): void
+    /*
+     * The en dash is what the page prints and what the match is made against, but it
+     * is not what comes back: MetadataString spells -- as "-", and a reference must
+     * not depend on whether a page happened to be available to read.
+     */
+    public function testASourceDoubleHyphenIsHandedOnAsTheBblSpelledIt(): void
     {
         $this->assertSame(
-            'pages 1–10, 2020.',
+            'pages 1--10, 2020.',
             $this->resolve('\bibitem{k} pages 1--10, 2020.', 'pages 1–10, 2020.')
         );
     }
