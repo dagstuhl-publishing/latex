@@ -242,6 +242,19 @@ class MacroResolverTest extends TestCase
         );
     }
 
+    /*
+     * The page prints no delimiters, so they are deletions, and the alignment may
+     * leave what the formula printed on either side of them at the same cost. Outside
+     * math it would then be written once from the page and once from the source.
+     */
+    public function testAFormulaIsNotPrintedBesideItsOwnRendering(): void
+    {
+        $text = $this->resolve('\\bibitem{k} {MIP}$^*$={RE}.', 'MIP∗=RE.');
+
+        $this->assertStringNotContainsString("∗", $text, 'the page rendering survived beside the source');
+        $this->assertSame('MIP$^*$=RE.', $text);
+    }
+
     public function testMathConvertsToWhatTheBblReaderProduces(): void
     {
         $convert = function (string $text): string {

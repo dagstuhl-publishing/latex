@@ -417,6 +417,20 @@ class MacroResolver
 
     public function needsThePage(string $entry): bool
     {
+        /*
+         * A ligature is not a macro and so cannot appear in the match below, yet it is
+         * exactly where the source and the page part company: --- is converted to " - "
+         * while the page prints an em dash. An entry carrying one has to be read off the
+         * page even when every macro in it is page-neutral, or two references in one
+         * bibliography render their dashes differently depending on whether they
+         * happen to carry a DOI.
+         */
+        foreach (BblTokenizer::LIGATURES as $ligature) {
+            if (str_contains($entry, $ligature)) {
+                return true;
+            }
+        }
+
         preg_match_all('/\\\\([a-zA-Z]+|.)/su', $entry, $matches);
 
         return array_diff(array_unique($matches[0]), self::PAGE_NEUTRAL_MACROS) !== [];
@@ -680,6 +694,8 @@ class MacroResolver
              * routes to the same reference would agree on it.
              */
             $inMath = false;
+            $afterMath = false;
+            $unanchored = '';
 
             foreach ($mapping as [$srcToken, $pdfToken, $operation]) {
 
@@ -689,9 +705,23 @@ class MacroResolver
                 );
 
                 if ($delimiter) {
-                    $inMath = $srcToken === '$'
+                    $opening = $srcToken === '$'
                         ? !$inMath
                         : ($srcToken === '\\(' OR $srcToken === '\\[');
+
+                    /*
+                     * What a formula printed is let go with the rest of its span. The
+                     * page has no delimiters, so they are deletions, and the alignment
+                     * is free to leave the rendering on either side of them at the same
+                     * cost -- where, outside math, it would be written a second time
+                     * beside the source's own spelling of the formula.
+                     */
+                    if ($opening) {
+                        $unanchored = '';
+                    }
+
+                    $inMath = $opening;
+                    $afterMath = !$opening;
 
                     // One spelling downstream, because reviseMath() reads dollars.
                     $s .= '$';
@@ -705,10 +735,27 @@ class MacroResolver
                     continue;
                 }
 
-                if (in_array($operation, [DpCell::OP_MATCH, DpCell::OP_REPLACE, DpCell::OP_INSERT])) {
-                    $s .= $pdfToken;
+                /*
+                 * Page text with no source token to hold it waits here: until something
+                 * anchors it, it may yet turn out to belong to a formula.
+                 */
+                if ($operation === DpCell::OP_INSERT) {
+                    if (!$afterMath) {
+                        $unanchored .= $pdfToken;
+                    }
+                    continue;
                 }
+
+                if ($operation === DpCell::OP_DELETE) {
+                    continue;
+                }
+
+                $afterMath = false;
+                $s .= $unanchored.$pdfToken;
+                $unanchored = '';
             }
+
+            $s .= $unanchored;
         }
 
         return $s;
