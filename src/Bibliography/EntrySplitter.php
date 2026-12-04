@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography2;
+namespace Dagstuhl\Latex\Bibliography;
 
 /*
 The source cut into macros, formulas and plain text.

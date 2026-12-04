@@ -37,6 +37,8 @@ class Bibliography
     /** @var BibEntry[]|null */
     private ?array $bibEntries = NULL;
 
+    private ?MacroMatcher $matcher = NULL;
+
     public function __construct(LatexFile $latexFile, ?string $bblPath = null)
     {
         $this->latexFile = $latexFile;
@@ -289,23 +291,10 @@ class Bibliography
         ksort($entries);
 
         /*
-         * No entry here can say anything the bbl does not already say, so there is
-         * nothing for the page to settle and no reason to read it. This is what
-         * saves the pdftotext run, which costs more than the alignments do.
+         * Every entry is read off the page. The check that used to stand here
+         * asked an entry's macros whether the page could say anything the bbl
+         * does not; the matcher has no macro analysis to ask.
          */
-        $resolver = new MacroResolver();
-
-        foreach ($entries as $entry) {
-            if ($resolver->needsThePage($entry)) {
-                $needed = true;
-                break;
-            }
-        }
-
-        if (!isset($needed)) {
-            return $references;
-        }
-
         $printed = (new PdfTextExtractor())->getPdfTokens(
             $pdfPath ?? $this->latexFile->getPath('pdf'),
             $entries
@@ -332,12 +321,10 @@ class Bibliography
     }
 
     /*
-     * The cheapest mapping the accounting accepts, or nothing.
+     * What the page shows for this entry, or nothing.
      *
-     * An entry can be read more than one way, because a macro the tokenizer does not
-     * know could take any of several argument counts. Each reading is aligned on its
-     * own and the cheapest one that explains every token the typesetter had in hand
-     * wins. Where none does, the caller keeps what the bbl gave it.
+     * The matcher always answers, so the only reason to keep what the bbl gave us is
+     * that there was nothing on either side to work from.
      */
     private function resolve(string $entry, string $printed): ?string
     {
@@ -345,27 +332,9 @@ class Bibliography
             return NULL;
         }
 
-        $resolver = new MacroResolver();
+        $this->matcher ??= new MacroMatcher();
 
-        if (!$resolver->needsThePage($entry)) {
-            return NULL;
-        }
-        $mappings = [];
-
-        foreach (BblTokenizer::tokenize($entry) as $tokens) {
-            $mappings[] = $resolver->resolveMacros($tokens, $printed);
-        }
-
-        usort($mappings, fn(array $a, array $b): int => $a[0]->cost <=> $b[0]->cost);
-
-        foreach ($mappings as [ $cell, $mapping ]) {
-
-            if ($resolver->isValidMapping($mapping)) {
-                return $this->converted($resolver->toString($mapping));
-            }
-        }
-
-        return NULL;
+        return $this->converted($this->matcher->resolve($entry, $printed));
     }
 
     /*

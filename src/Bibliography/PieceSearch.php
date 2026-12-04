@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography2;
+namespace Dagstuhl\Latex\Bibliography;
 
 /*
 Where each plain piece of the source sits in the printed text.

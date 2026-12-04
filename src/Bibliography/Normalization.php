@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography2;
+namespace Dagstuhl\Latex\Bibliography;
 
 /*
 How the two sides are made comparable before anything is looked for.

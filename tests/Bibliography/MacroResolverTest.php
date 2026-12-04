@@ -2,9 +2,9 @@
 
 namespace Dagstuhl\Latex\Tests\Bibliography;
 
-use Dagstuhl\Latex\Bibliography\BblTokenizer;
-use Dagstuhl\Latex\Bibliography\DpCell;
-use Dagstuhl\Latex\Bibliography\MacroResolver;
+use Dagstuhl\Latex\Bibliography2\BblTokenizer;
+use Dagstuhl\Latex\Bibliography2\DpCell;
+use Dagstuhl\Latex\Bibliography2\MacroResolver;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Strings\StringHelper;
 use PHPUnit\Framework\TestCase;

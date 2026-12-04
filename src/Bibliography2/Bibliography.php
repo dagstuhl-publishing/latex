@@ -3,6 +3,8 @@
 namespace Dagstuhl\Latex\Bibliography2;
 
 use Exception;
+use Dagstuhl\Latex\Bibliography\BibEntry;
+use Dagstuhl\Latex\Bibliography\BibFile;
 use Dagstuhl\Latex\LatexStructures\LatexFile;
 use Dagstuhl\Latex\LatexStructures\LatexString;
 use Dagstuhl\Latex\Strings\MetadataString;
@@ -24,19 +26,25 @@ class Bibliography
     const REFERENCE_SOURCE_BBL = 'bbl';
     const REFERENCE_SOURCE_PDF = 'pdf';
 
+
     private LatexFile $latexFile;
     private string $bblPath;
     private BBlFile $bblFile;
 
+    /** @var BibFile[] */
+    private array $bibFiles;
+    private ?string $bibContents = NULL;
     private ?string $bblContents = NULL;
 
-    private ?MacroMatcher $matcher = NULL;
+    /** @var BibEntry[]|null */
+    private ?array $bibEntries = NULL;
 
     public function __construct(LatexFile $latexFile, ?string $bblPath = null)
     {
         $this->latexFile = $latexFile;
         $this->bblPath = $bblPath ?? $latexFile->getPath('bbl');
         $this->bblFile = new BblFile($this->bblPath, $latexFile);
+        $this->bibFiles = [];
     }
 
     public function getType(): string
@@ -72,6 +80,144 @@ class Bibliography
         return $this->bblFile;
     }
 
+    /**
+     * @return BibFile[]
+     */
+    public function getBibFiles(): array
+    {
+        if (count($this->bibFiles) === 0) {
+            foreach ($this->getUsedBibFileNames() as $name) {
+                $path = $this->latexFile->getDirectory() . $name;
+
+                if (!str_ends_with($path,'.bib')) {
+                    $path .= '.bib';
+                }
+
+                $this->bibFiles[] = new BibFile($path, $this);
+            }
+        }
+
+        return $this->bibFiles;
+    }
+
+    /**
+     * @return string[]
+     */
+    private function getUsedBibFileNames(): array
+    {
+        $bibFiles = [];
+
+        if ($this->getType() === self::TYPE_BIBLATEX) {
+            $bibResources = $this->latexFile->getMacros('addbibresource');
+
+            foreach ($bibResources as $bib) {
+                $bibFiles[] = $bib->getArgument();
+            }
+        }
+
+        $bibMacros = $this->latexFile->getMacros('bibliography');
+
+        foreach ($bibMacros as $bib) {
+            $files = explode(',', $bib->getArgument());
+            $bibFiles = array_merge($bibFiles, $files);
+        }
+
+        foreach ($bibFiles as $key => $file) {
+            $bibFiles[$key] = trim($file);
+        }
+
+        return $bibFiles;
+    }
+
+    public function getFirstBibFileName(bool $addFileExtension = false): ?string
+    {
+        $usedBibFiles = $this->getUsedBibFileNames();
+
+        if (count($usedBibFiles) === 0) {
+            return NULL;
+        }
+
+        $file = trim($usedBibFiles[0]);
+
+        if ($addFileExtension AND !StringHelper::endsWith($file,'.bib')) {
+            $file .= '.bib';
+        }
+
+        return $file;
+    }
+
+    public function getFirstBibFile(): ?BibFile
+    {
+        $this->getBibFiles();
+        return $this->bibFiles[0] ?? NULL;
+    }
+
+    /**
+     * @return string[]
+     *
+     * returns paths of all bib-files in the same directory
+     */
+    public function getPathsToAllBibFiles(): array
+    {
+        $files = Filesystem::files($this->latexFile->getDirectory());
+
+        $bibFiles = [];
+
+        foreach($files as $file) {
+            if (StringHelper::endsWith($file, '.bib')) {
+                $bibFiles[] = $file;
+            }
+        }
+
+        return $bibFiles;
+    }
+
+    /**
+     * @return string[]
+     *
+     * returns paths of all bib-files used in \bibliography macros
+     */
+    public function getPathsToUsedBibFiles(): array
+    {
+        $paths = [];
+
+        foreach($this->getUsedBibFileNames() as $fileName) {
+
+            if ($fileName === '\jobname') {
+                $fileName = $this->latexFile->getFilename();
+                $fileName = str_replace(LatexFile::EXTENSION_CONDENSED_FILE, 'bib', $fileName);
+            }
+
+            if (!StringHelper::endsWith($fileName, '.bib')) {
+                $fileName .= '.bib';
+            }
+
+            $paths[] = $this->latexFile->getDirectory().$fileName;
+        }
+
+        return $paths;
+    }
+
+    public function getBibContents(bool $useCache = true): string
+    {
+        if ($useCache AND $this->bibContents !== NULL) {
+            return $this->bibContents;
+        }
+
+        $contents = '';
+
+        foreach ($this->getPathsToUsedBibFiles() as $path) {
+            try {
+                $contents .= "\n\n" . Filesystem::get($path);
+            }
+            catch(Exception $ex) { }
+        }
+
+        $this->bibContents = $contents;
+
+        return $contents;
+    }
+
     public function getBblContents(bool $useCache = true): string
     {
         if ($useCache AND $this->bblContents !== NULL) {
@@ -91,6 +237,7 @@ class Bibliography
 
         return $contents;
     }
+
 
     /**
      * @return string[][]
@@ -144,11 +291,23 @@ class Bibliography
         ksort($entries);
 
         /*
-         * There is no counterpart here to the resolver's page-neutral check. That
-         * test reads an entry's macros to decide whether the page can say anything
-         * the bbl does not; this one has no macro analysis to ask, so it reads the
-         * page for every entry.
+         * No entry here can say anything the bbl does not already say, so there is
+         * nothing for the page to settle and no reason to read it. This is what
+         * saves the pdftotext run, which costs more than the alignments do.
          */
+        $resolver = new MacroResolver();
+
+        foreach ($entries as $entry) {
+            if ($resolver->needsThePage($entry)) {
+                $needed = true;
+                break;
+            }
+        }
+
+        if (!isset($needed)) {
+            return $references;
+        }
+
         $printed = (new PdfTextExtractor())->getPdfTokens(
             $pdfPath ?? $this->latexFile->getPath('pdf'),
             $entries
@@ -175,10 +334,12 @@ class Bibliography
     }
 
     /*
-     * What the page shows for this entry, or nothing.
+     * The cheapest mapping the accounting accepts, or nothing.
      *
-     * The matcher always answers, so the only reason to keep what the bbl gave us is
-     * that there was nothing on either side to work from.
+     * An entry can be read more than one way, because a macro the tokenizer does not
+     * know could take any of several argument counts. Each reading is aligned on its
+     * own and the cheapest one that explains every token the typesetter had in hand
+     * wins. Where none does, the caller keeps what the bbl gave it.
      */
     private function resolve(string $entry, string $printed): ?string
     {
@@ -186,9 +347,27 @@ class Bibliography
             return NULL;
         }
 
-        $this->matcher ??= new MacroMatcher();
+        $resolver = new MacroResolver();
 
-        return $this->converted($this->matcher->resolve($entry, $printed));
+        if (!$resolver->needsThePage($entry)) {
+            return NULL;
+        }
+        $mappings = [];
+
+        foreach (BblTokenizer::tokenize($entry) as $tokens) {
+            $mappings[] = $resolver->resolveMacros($tokens, $printed);
+        }
+
+        usort($mappings, fn(array $a, array $b): int => $a[0]->cost <=> $b[0]->cost);
+
+        foreach ($mappings as [ $cell, $mapping ]) {
+
+            if ($resolver->isValidMapping($mapping)) {
+                return $this->converted($resolver->toString($mapping));
+            }
+        }
+
+        return NULL;
     }
 
     /*
@@ -218,5 +397,20 @@ class Bibliography
             0 => self::BIB_STYLE_NONE,
             default => self::BIB_STYLE_INVALID
         };
+    }
+
+    public function getBibEntries(bool $useCache = true): array
+    {
+        if ($useCache AND $this->bibEntries !== NULL) {
+            return $this->bibEntries;
+        }
+
+        $this->bibEntries = [];
+
+        foreach($this->getBibFiles() as $bibFile) {
+            $this->bibEntries = array_merge($this->bibEntries, $bibFile->getAllBibEntries());
+        }
+
+        return $this->bibEntries;
     }
 }

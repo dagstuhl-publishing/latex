@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography;
+namespace Dagstuhl\Latex\Bibliography2;
 
 use Dagstuhl\Latex\Parser\LatexParser;
 use Dagstuhl\Latex\Parser\ParseTreeNode;

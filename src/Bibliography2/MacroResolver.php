@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography;
+namespace Dagstuhl\Latex\Bibliography2;
 
 /*
 The edit-distance resolver: the cheapest mapping of a bbl entry's tokens onto the

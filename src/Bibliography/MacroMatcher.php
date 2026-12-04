@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography2;
+namespace Dagstuhl\Latex\Bibliography;
 
 /*
 What the macros of a bbl entry printed, read off the page by string matching.
