@@ -260,6 +260,18 @@ class MacroResolverTest extends TestCase
         $this->assertSame('MIP$^*$=RE.', $text);
     }
 
+    /*
+     * The page shows "16th" because a soft hyphen prints nothing, but the bbl reader
+     * keeps the character and so must we: the vendor's text is the one to match.
+     */
+    public function testASoftHyphenSurvivesAlthoughThePageCannotShowIt(): void
+    {
+        $this->assertSame(
+            "the 16\u{00AD}th Conference.",
+            $this->resolve("\\bibitem{k} the 16\u{00AD}th Conference.", 'the 16th Conference.')
+        );
+    }
+
     public function testMathConvertsToWhatTheBblReaderProduces(): void
     {
         $convert = function (string $text): string {

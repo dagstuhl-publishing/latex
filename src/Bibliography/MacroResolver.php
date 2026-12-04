@@ -747,6 +747,16 @@ class MacroResolver
                 }
 
                 if ($operation === DpCell::OP_DELETE) {
+                    /*
+                     * An invisible character prints nothing, so the page can never
+                     * account for it and it takes a free deletion. That is about the
+                     * accounting, not about the text: the bbl reader keeps it, so it
+                     * is written out here rather than dropped.
+                     */
+                    if (in_array($srcToken, self::INVISIBLE_CHARACTERS, true)) {
+                        $s .= $srcToken;
+                    }
+
                     continue;
                 }
 

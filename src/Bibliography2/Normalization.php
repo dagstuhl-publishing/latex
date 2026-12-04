@@ -21,8 +21,7 @@ class Normalization
 
     public function collapse(string $text): string
     {
-        /* a soft hyphen carries no glyph, so the page never shows one and neither side keeps it */
-        return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00AD}", '', $text)));
+        return trim(preg_replace('/\s+/u', ' ', $text));
     }
     public function decomment(string $text): string
     {
@@ -60,7 +59,16 @@ class Normalization
      */
     public function searchable(string $text): string
     {
-        return $this->fold(strtr($text, [ '---' => '-', '--' => '-', '``' => '"', "''" => '"' ]));
+        return $this->fold(strtr($text, [
+            '---' => '-', '--' => '-', '``' => '"', "''" => '"',
+
+            /*
+             * A soft hyphen sets no glyph, so the page cannot show one and a piece
+             * carrying one would never be found. It still belongs in the output: the
+             * bbl reader keeps it, and what the bbl reader keeps, we keep.
+             */
+            "\u{00AD}" => '',
+        ]));
     }
 
     public function comparable(string $text): string
