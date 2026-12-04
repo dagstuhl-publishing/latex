@@ -310,13 +310,39 @@ class Bibliography
                 ? $reference
                 : new Reference(
                     $reference->order,
-                    $resolved,
+                    $this->withLink($resolved, $reference->url),
                     $reference->url,
                     $reference->urlType,
                     $reference->bibKey,
                     $reference->internalData
                 );
         }, $references);
+    }
+
+    /*
+     * The link, written the way it was extracted rather than the way it was printed.
+     *
+     * The page shows whatever the author wrote -- doi:10.1006/jcss.1997.1472, or
+     * arXiv:2504.02695, or the address itself -- and the conversion afterwards turns a
+     * tilde inside it into a space, because a tilde is a space everywhere else in a
+     * reference. The url taken off the entry has been through none of that, so it is
+     * written in place of whatever the page showed. Nothing here knows what a doi or an
+     * arXiv address looks like: the url is copied, so a host spelled arxiv.org stays
+     * spelled that way.
+     *
+     * A text that already carries the url is left alone -- it is either there because
+     * the page printed it correctly, or sitting mid-sentence where the bbl reader
+     * leaves it too.
+     */
+    private function withLink(string $text, ?string $url): string
+    {
+        if ($url === NULL OR str_contains($text, $url)) {
+            return $text;
+        }
+
+        $withoutLink = preg_replace('/\s*(?:URL:.*|doi:\S*|arXiv:\S*|https?:\/\/\S*)$/ui', '', $text);
+
+        return rtrim($withoutLink).' URL: '.$url.'.';
     }
 
     /*
@@ -349,9 +375,18 @@ class Bibliography
 
         $meta->expandMacros(true)->expandMacros(true)->normalizeMacro(true);
 
-        return BblFile::finishedText(
+        $text = BblFile::finishedText(
             StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()))
         );
+
+        /*
+         * The same guard the bbl reader puts on its own text. A reference read off the
+         * page goes through none of that reader, so it would otherwise be the one route
+         * by which a broken encoding reaches a caller unannounced.
+         */
+        return mb_check_encoding($text, 'UTF-8')
+            ? $text
+            : '\\NON-UTF-8 CHAR CONTAINED! Check!';
     }
 
     public function getBibStyle(): string

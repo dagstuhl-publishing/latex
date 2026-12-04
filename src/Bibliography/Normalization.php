@@ -43,7 +43,9 @@ class Normalization
          * folded into the needle by searchable() instead.
          *
          * A backslash before it makes it the accent macro's name, so only a bare
-         * tilde is a space.
+         * tilde is a space. Guarding links here would buy nothing: MetadataString
+         * turns a tilde into a space downstream regardless, which is why the bbl
+         * reader lifts its url out before normalising and splices it back after.
          */
         return preg_replace('/(?<!\\\\)~/u', ' ', $text);
     }

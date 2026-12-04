@@ -324,13 +324,39 @@ class Bibliography
                 ? $reference
                 : new Reference(
                     $reference->order,
-                    $resolved,
+                    $this->withLink($resolved, $reference->url),
                     $reference->url,
                     $reference->urlType,
                     $reference->bibKey,
                     $reference->internalData
                 );
         }, $references);
+    }
+
+    /*
+     * The link, written the way it was extracted rather than the way it was printed.
+     *
+     * The page shows whatever the author wrote -- doi:10.1006/jcss.1997.1472, or
+     * arXiv:2504.02695, or the address itself -- and the conversion afterwards turns a
+     * tilde inside it into a space, because a tilde is a space everywhere else in a
+     * reference. The url taken off the entry has been through none of that, so it is
+     * written in place of whatever the page showed. Nothing here knows what a doi or an
+     * arXiv address looks like: the url is copied, so a host spelled arxiv.org stays
+     * spelled that way.
+     *
+     * A text that already carries the url is left alone -- it is either there because
+     * the page printed it correctly, or sitting mid-sentence where the bbl reader
+     * leaves it too.
+     */
+    private function withLink(string $text, ?string $url): string
+    {
+        if ($url === NULL OR str_contains($text, $url)) {
+            return $text;
+        }
+
+        $withoutLink = preg_replace('/\s*(?:URL:.*|doi:\S*|arXiv:\S*|https?:\/\/\S*)$/ui', '', $text);
+
+        return rtrim($withoutLink).' URL: '.$url.'.';
     }
 
     /*
