@@ -15,10 +15,11 @@ rendering and whatever the macros beside it produced, so none of that span is ta
 from the page: the source stands for all of it and the conversion downstream makes
 of it what it makes of the bbl.
 
-Bibliography2\MacroResolver answered the same question by edit distance over every
-reading of the entry. It is retired, not deleted: it shares none of this machinery --
-no tokenizer, no grid -- so running the two against each other still says something,
-and it is the only check there is on the references where resolution changes anything.
+An edit-distance resolver answered the same question before this one did, aligning
+every reading of the entry against the page on a grid. It is gone from the branch and
+lives only in its history, which is worth knowing: nothing here is checked against a
+second implementation any more, and that comparison is what found most of the defects
+this code has had.
 */
 class MacroMatcher
 {
