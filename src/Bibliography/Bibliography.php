@@ -4,7 +4,6 @@ namespace Dagstuhl\Latex\Bibliography;
 
 use Exception;
 use Dagstuhl\Latex\LatexStructures\LatexFile;
-use Dagstuhl\Latex\LatexStructures\LatexString;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Strings\StringHelper;
 use Dagstuhl\Latex\Utilities\Filesystem;

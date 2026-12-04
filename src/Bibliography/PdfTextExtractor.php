@@ -7,7 +7,6 @@ use Dagstuhl\Latex\LatexStructures\LatexString;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Utilities\Filesystem;
 use DOMDocument;
-use Normalizer;
 
 /*
 The text the page actually shows, cut into one word list per bibliography entry.

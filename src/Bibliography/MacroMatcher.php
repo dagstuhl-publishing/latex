@@ -15,8 +15,10 @@ rendering and whatever the macros beside it produced, so none of that span is ta
 from the page: the source stands for all of it and the conversion downstream makes
 of it what it makes of the bbl.
 
-This answers the same question as Bibliography\MacroResolver and shares none of its
-machinery -- no tokenizer, no grid -- which is what makes the two worth comparing.
+Bibliography2\MacroResolver answered the same question by edit distance over every
+reading of the entry. It is retired, not deleted: it shares none of this machinery --
+no tokenizer, no grid -- so running the two against each other still says something,
+and it is the only check there is on the references where resolution changes anything.
 */
 class MacroMatcher
 {
