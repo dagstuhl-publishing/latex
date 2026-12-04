@@ -2,9 +2,6 @@
 
 namespace Dagstuhl\Latex\Bibliography2;
 
-use Dagstuhl\Latex\Bibliography\BblTokenizer;
-use Dagstuhl\Latex\Bibliography\MacroResolver;
-
 /*
 The source cut into macros, formulas and plain text.
 
@@ -14,14 +11,67 @@ arguments print as one thing and no part of the page belongs to the name alone.
 */
 class EntrySplitter
 {
+    /*
+     * Both tables are held here rather than borrowed from the Bibliography namespace.
+     * Sharing them would make the two implementations agree about what a macro is and
+     * how many arguments it takes, which is a large part of what they are supposed to
+     * decide separately -- and an answer two implementations reach by consulting one
+     * table is not two answers.
+     */
+    private const MACROS_BY_ARGUMENT_COUNT = [
+        [
+            '\newblock', '\em', '\rm', '\bf', '\it', '\tt', '\sc', '\sf', '\cal',
+            '\ttfamily', '\rmfamily', '\sffamily', '\itshape', '\bfseries', '\scshape',
+            '\upshape', '\mdseries', '\normalfont', '\selectfont',
+            '\tiny', '\scriptsize', '\footnotesize', '\small', '\normalsize',
+            '\large', '\Large', '\LARGE', '\huge', '\Huge',
+            '\relax', '\protect', '\noindent', '\par', '\linebreak', '\newline',
+            '\ifmmode', '\else', '\fi', '\nobreakdash', '\baselineskip',
+            '\i', '\j', '\l', '\L', '\o', '\O', '\aa', '\AA', '\ss',
+            '\ae', '\AE', '\oe', '\OE', '\dj', '\DJ', '\cprime', '\S', '\P',
+            '\copyright', '\textregistered', '\texttrademark',
+            '\textquoteright', '\textquoteleft', '\textless', '\textgreater',
+            '\textasciitilde', '\textasciicircum', '\textbackslash', '\textbar',
+            '\textendash', '\textemdash', '\textperiodcentered', '\textdollar',
+            '\TeX', '\LaTeX', '\ldots', '\dots',
+            '\&', '\%', '\_', '\#', '\$', '\{', '\}', '\\\\', '\ ', '\,', '\;',
+            '\:', '\!', '\-', '\/',
+        ],
+        [
+            '\bibitem', '\path', '\url', '\noopsort', '\emph', '\cite', '\eprint',
+            '\text', '\mbox', '\uppercase', '\underline', '\enlargethispage',
+            '\textit', '\texttt', '\textbf', '\textsf', '\textsc', '\textup', '\textrm',
+            '\textsuperscript', '\textsubscript',
+            '\mathsf', '\mathbb', '\mathbbm', '\mathcal', '\mathrm', '\mathbf',
+            '\mathit', '\mathscr', '\mathtt', '\boldsymbol', '\bm', '\sqrt',
+            '\sp', '\sb', '\big', '\left', '\right',
+            '\arXiv', '\arxiv', '\farXiv', '\noop',
+            "\\'", '\`', '\^', '\"', '\~', '\=', '\.', '\u', '\v', '\H',
+            '\t', '\c', '\d', '\b', '\k', '\r',
+            '\acute', '\grave', '\tilde', '\widetilde', '\bar', '\hat', '\check',
+            '\breve', '\dot', '\ddot', '\vec',
+        ],
+        [ '\href', '\frac', '\prelimVersion', '\dutchPrefix', '\foreignlanguage' ],
+        [ '\ECCC' ],
+    ];
+
+    private const PAGE_NEUTRAL_MACROS = [
+        '\\newblock', '\\bibitem', '\\linebreak', '\\mbox',
+        '\\em', '\\emph', '\\underline',
+        '\\bf', '\\it', '\\rm', '\\tt', '\\sc', '\\sl', '\\sf',
+        '\\textbf', '\\textit', '\\textrm', '\\texttt', '\\textsc', '\\textsl',
+        '\\textsf', '\\textmd', '\\textup', '\\textnormal'
+    ];
+
     public function arity(string $macro): int
     {
-        foreach (BblTokenizer::MACROS_BY_ARGUMENT_COUNT as $count => $macros) {
+        foreach (self::MACROS_BY_ARGUMENT_COUNT as $count => $macros) {
             if (in_array($macro, $macros, true)) { return $count; }
         }
 
         return 0;
     }
+
     public function droppable(string $piece): bool
     {
         preg_match('/^\\\\([a-zA-Z]+|.)/u', $piece, $found);
@@ -29,8 +79,9 @@ class EntrySplitter
 
         return $name !== ''
             AND $this->arity($name) === 0
-            AND in_array($name, MacroResolver::PAGE_NEUTRAL_MACROS, true);
+            AND in_array($name, self::PAGE_NEUTRAL_MACROS, true);
     }
+
     public function pieces(string $src): array
     {
         $chars = mb_str_split($src);

@@ -31,26 +31,30 @@ class MacroMatcher
         $this->placement = new PieceSearch($this->text);
     }
 
+    /*
+     * Pieces held back, written as the source wrote them, because nothing anchored
+     * them to the page.
+     */
+    private function flush(array $pending): string
+    {
+        $out = '';
+
+        foreach ($pending as $held) {
+            $out .= $held['text'];
+        }
+
+        return $out;
+    }
+
     public function resolve(string $src, string $pdf): string
     {
-        $src = $this->text->ligatures($this->text->collapse($this->text->decomment($src)));
+        $src = $this->text->tildes($this->text->collapse($this->text->decomment($src)));
         $pdf = $this->text->collapse($pdf);
         $haystack = $this->text->fold($pdf);
 
         $list = $this->splitter->pieces($src);
         $declined = [];
-        $places = $this->placement->candidates($haystack, $list, $declined);
-
-        /* the arrangement that accounts for the most macros wins */
-        $keys = array_keys($places);
-
-        $best = [];
-        $top = [ -1, -1 ];
-        $budget = 20000;
-
-        $this->placement->search($list, $places, $keys, 0, [], 0, $best, $top, $budget);
-
-        $placed = $best;
+        $placed = $this->placement->place($haystack, $list, $declined);
 
         ksort($placed);
 
@@ -68,9 +72,10 @@ class MacroMatcher
         foreach ($list as $index => $piece) {
 
             if ($piece['kind'] === 'text' && isset($piece['from'])) {
-                $formulas = array_filter($pending, fn(array $held): bool => $held['kind'] === 'math');
-
                 if ($last !== NULL && $pending !== [] && $piece['from'] >= $last) {
+
+                    $formulas = array_filter($pending, fn(array $held): bool => $held['kind'] === 'math');
+
                     /*
                      * A formula between the anchors means the page text there is its own
                      * rendering, not something a macro produced. The source formula is
@@ -91,7 +96,7 @@ class MacroMatcher
                         $out .= mb_substr($pdf, $last, $piece['from'] - $last);
                     }
                 } else {
-                    foreach ($pending as $held) { $out .= $held['text']; }
+                    $out .= $this->flush($pending);
                 }
                 $out .= $piece['text'];
                 $pending = [];
@@ -100,16 +105,14 @@ class MacroMatcher
             }
 
             /*
-             * Macros, braces and spacing may stand between two matched pieces without
-             * breaking the pair. Spacing especially: a single space between two macros
+             * What may stand between two matched pieces without breaking the pair.
+             *
+             * Macros and braces, plainly. Spacing too: a single space between two macros
              * carries nothing, and treating it as text the page failed to confirm would
-             * throw away the anchor and leave both macros standing.
-             */
-            /*
-             * A piece refused as an anchor is not a piece the page contradicts. A lone
-             * capital kept upright by braces -- {D}escription -- could be found anywhere,
-             * so it may not hold a span open; but treating it as text the page failed to
-             * confirm breaks the run and leaves the \newblock beside it standing.
+             * throw away the anchor and leave both macros standing. And a piece refused
+             * as an anchor, which is not a piece the page contradicts -- a lone capital
+             * held upright by braces, {D}escription, could be found anywhere, so it may
+             * not hold a span open, but it contradicts nothing either.
              */
             if ($piece['kind'] === 'macro' || $piece['kind'] === 'brace' || $piece['kind'] === 'math'
                 || ($piece['kind'] === 'text' && trim($piece['text']) === '')
@@ -119,7 +122,7 @@ class MacroMatcher
             }
 
             /* text that was not found, or a formula: nothing may be replaced across it */
-            foreach ($pending as $held) { $out .= $held['text']; }
+            $out .= $this->flush($pending);
             $pending = [];
             $out .= $piece['text'];
             $last = NULL;
@@ -129,7 +132,7 @@ class MacroMatcher
         if ($pending !== [] && $last !== NULL) {
             $out .= mb_substr($pdf, $last);
         } else {
-            foreach ($pending as $held) { $out .= $held['text']; }
+            $out .= $this->flush($pending);
         }
 
         return $this->text->collapse($out);

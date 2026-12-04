@@ -2,7 +2,6 @@
 
 namespace Dagstuhl\Latex\Bibliography2;
 
-use Dagstuhl\Latex\Bibliography\MacroResolver;
 use Dagstuhl\Latex\LatexStructures\LatexMacro;
 use Dagstuhl\Latex\LatexStructures\LatexString;
 use Dagstuhl\Latex\Strings\MetadataString;
@@ -28,7 +27,12 @@ class PdfTextExtractor
     private const SCRIPT_OFFSET_RATIO = 0.03;
     private const MAX_TAIL_PAGES = 10;
     private const TAIL_SHARE = 0.35;
-    private const EQUIVALENT_CHARACTERS = MacroResolver::EQUIVALENT_CHARACTERS;
+    private const EQUIVALENT_CHARACTERS = [
+        'dash' => [ '-', '–', '—', '−', '‐', '‑', '--', '---' ],
+        'apostrophe' => [ "'", '’', '‘', 'ʼ', '`' ],
+        'quote' => [ '"', '“', '”', '„', '``', "''" ],
+        'space' => [ ' ', ' ', ' ', ' ', '~' ]
+    ];
 
     public const SUPERSCRIPTS = [
         '0' => "\u{2070}", '1' => "\u{00B9}", '2' => "\u{00B2}", '3' => "\u{00B3}", '4' => "\u{2074}",

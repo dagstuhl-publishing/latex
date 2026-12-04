@@ -13,6 +13,14 @@ on the first one it meets inside a URL.
 */
 class PieceSearch
 {
+    /*
+     * Enumerating the arrangements is exponential in the pieces that have more than
+     * one candidate, so the walk gives up after this many and keeps the best it has
+     * seen. That is never nothing: depth-first reaches a complete arrangement before
+     * it backtracks, so the first leaf is in hand long before the budget runs out.
+     */
+    private const BUDGET = 20000;
+
     private Normalization $text;
 
     public function __construct(?Normalization $text = NULL)
@@ -40,6 +48,7 @@ class PieceSearch
 
         return false;
     }
+
     public function candidates(string $haystack, array $list, array &$declined = []): array
     {
         $first = array_key_first($list);
@@ -92,6 +101,22 @@ class PieceSearch
 
         return $found;
     }
+    /*
+     * Where every piece sits, in the arrangement that accounts for the most macros.
+     */
+    public function place(string $haystack, array $list, array &$declined = []): array
+    {
+        $places = $this->candidates($haystack, $list, $declined);
+
+        $best = [];
+        $top = [ -1, -1 ];
+        $budget = self::BUDGET;
+
+        $this->search($list, $places, array_keys($places), 0, [], 0, $best, $top, $budget);
+
+        return $best;
+    }
+
     private function matchedAway(array $list, array $placed): int
     {
         $score = 0;
@@ -111,7 +136,8 @@ class PieceSearch
 
         return $score;
     }
-    public function search(array $list, array $places, array $keys, int $k, array $placed,
+
+    private function search(array $list, array $places, array $keys, int $k, array $placed,
                     int $low, array &$best, array &$top, int &$budget): void
     {
         if ($budget-- <= 0) { return; }

@@ -23,6 +23,7 @@ class Normalization
     {
         return trim(preg_replace('/\s+/u', ' ', $text));
     }
+
     public function decomment(string $text): string
     {
         /*
@@ -32,21 +33,21 @@ class Normalization
          */
         return preg_replace('/(?<!\\\\)%[^\n]*(\n[ \t]*)?/u', '', $text);
     }
-    public function ligatures(string $text): string
+
+    public function tildes(string $text): string
     {
         /*
-         * A ligature is left exactly as the bbl spelled it. MetadataString runs over
-         * the finished text anyway and is where --- becomes " - ", -- becomes "-" and
-         * the quote pairs become ascii quotes; spelling them here as the page prints
-         * them would put a dash in the output that the vendor never writes, in text
-         * the page was never asked about.
+         * A tilde is a non-breaking space, and the page shows a space. Nothing
+         * downstream turns it into one -- unlike the ligatures, which MetadataString
+         * respells, and which are therefore left exactly as the bbl wrote them and
+         * folded into the needle by searchable() instead.
          *
-         * A tilde has no such route: it is not a ligature, nothing downstream turns it
-         * into a space, and the page shows a space. ~ is the accent macro's name when
-         * a backslash precedes it, so only a bare one is a space.
+         * A backslash before it makes it the accent macro's name, so only a bare
+         * tilde is a space.
          */
         return preg_replace('/(?<!\\\\)~/u', ' ', $text);
     }
+
     public function fold(string $text): string
     {
         return implode('', array_map(fn(string $c): string => self::FOLD[$c] ?? $c, mb_str_split($text)));
@@ -73,6 +74,6 @@ class Normalization
 
     public function comparable(string $text): string
     {
-        return $this->fold($this->ligatures($this->collapse($text)));
+        return $this->fold($this->tildes($this->collapse($text)));
     }
 }
