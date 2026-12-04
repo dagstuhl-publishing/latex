@@ -336,13 +336,49 @@ class Bibliography
      */
     private function withLink(string $text, ?string $url): string
     {
-        if ($url === NULL OR str_contains($text, $url)) {
+        if ($url === NULL) {
             return $text;
         }
 
-        $withoutLink = preg_replace('/\s*(?:URL:.*|doi:\S*|arXiv:\S*|https?:\/\/\S*)$/ui', '', $text);
+        $text = $this->repairedLink($text, $url);
+
+        if (str_contains($text, $url)) {
+            return $text;
+        }
+
+        /*
+         * Only the trailing link is rewritten, and only the link itself. An entry may
+         * carry more than one -- one in the sentence and one at the end -- and the
+         * others are not ours to drop.
+         */
+        $withoutLink = preg_replace(
+            '/\\s*(?:URL:\\s*)?(?:doi:\\S*|arXiv:\\S*|https?:\\/\\/\\S*)\\s*$/ui',
+            '',
+            $text
+        );
 
         return rtrim($withoutLink).' URL: '.$url.'.';
+    }
+
+    /*
+     * The address put back wherever whitespace got into it.
+     *
+     * A line break in the printed text leaves a space inside the address, and the
+     * conversion turns a tilde into one because a tilde is a space everywhere else in
+     * a reference. Both end as the same thing -- the address with whitespace through
+     * it -- which nothing downstream would recognise, and which sits mid-sentence as
+     * readily as at the end, where replacing the trailing link would never reach it.
+     */
+    private function repairedLink(string $text, string $url): string
+    {
+        $pattern = '';
+
+        foreach (mb_str_split($url) as $character) {
+            $pattern .= ($pattern === '' ? '' : '\\s*')
+                .($character === '~' ? '[~\\s]' : preg_quote($character, '/'));
+        }
+
+        return preg_replace_callback('/'.$pattern.'/u', fn(): string => $url, $text, 1) ?? $text;
     }
 
     /*
