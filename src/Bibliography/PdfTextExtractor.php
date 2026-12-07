@@ -25,6 +25,7 @@ class PdfTextExtractor
     private const TROUGH_PEAK_SHARE = 0.01;
     private const SCRIPT_OFFSET_RATIO = 0.03;
     private const LABEL_HEIGHT_TOLERANCE = 0.2;
+    private const TOUCHING_SHARE = 0.02;
     private const MAX_TAIL_PAGES = 10;
     private const TAIL_SHARE = 0.35;
     private const EQUIVALENT_CHARACTERS = [
@@ -351,7 +352,7 @@ class PdfTextExtractor
 
     private function isGlued(array $previous, array $word, ?float $threshold): bool
     {
-        if ($threshold === NULL OR $word['page'] !== $previous['page']) {
+        if ($word['page'] !== $previous['page']) {
             return false;
         }
 
@@ -359,7 +360,19 @@ class PdfTextExtractor
 
         // Overlapping boxes are glued harder than touching ones, so a small
         // negative gap counts; a large one is a line-wrap artefact.
-        return $gap > -$previous['height'] AND $gap < $threshold;
+        if ($gap <= -$previous['height']) {
+            return false;
+        }
+
+        // Boxes set hard against each other leave no room for a space, which takes
+        // no threshold to see. A fifth of the corpus yields none -- too few gaps, or
+        // too evenly spread to find a trough -- and there a raised ® set against the
+        // word before it came back as a word of its own. A space here runs about a
+        // quarter of the glyph height and the kerning about a twentieth, while boxes
+        // meant to touch come within a thousandth.
+        return $threshold === NULL
+            ? $gap < self::TOUCHING_SHARE * $previous['height']
+            : $gap < $threshold;
     }
 
     private function getScriptText(array $word, float $baseline, float $height): string

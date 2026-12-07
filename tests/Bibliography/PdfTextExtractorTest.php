@@ -88,4 +88,32 @@ class PdfTextExtractorTest extends TestCase
             $this->joined('\bibitem{k} one \linebreak two', [ 'one', 'two' ])
         );
     }
+
+    private function box(float $x, float $right, float $height = 12.3): array
+    {
+        return [ 'text' => 'x', 'x' => $x, 'right' => $right, 'height' => $height, 'page' => 1 ];
+    }
+
+    /*
+     * 24311/40: a raised ® set hard against "Trends", in a paper whose gaps give no
+     * threshold. Its box starts 0.0016 from where the word ends, so there is no room
+     * for a space, and without this it came back as a word of its own.
+     */
+    public function testBoxesSetAgainstEachOtherAreGluedWithoutAThreshold(): void
+    {
+        $this->assertTrue($this->call('isGlued', $this->box(300.0, 331.4774), $this->box(331.479, 336.0), NULL));
+    }
+
+    public function testASpaceIsNotGluedWithoutAThreshold(): void
+    {
+        $this->assertFalse($this->call('isGlued', $this->box(300.0, 336.0059), $this->box(339.882, 348.1), NULL));
+    }
+
+    public function testAThresholdStillDecidesWhereThereIsOne(): void
+    {
+        $previous = $this->box(300.0, 331.4774);
+
+        $this->assertTrue($this->call('isGlued', $previous, $this->box(331.9, 336.0), 0.88));
+        $this->assertFalse($this->call('isGlued', $previous, $this->box(332.6, 336.0), 0.88));
+    }
 }
