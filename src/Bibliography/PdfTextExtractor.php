@@ -24,6 +24,7 @@ class PdfTextExtractor
     private const GLUE_CLUSTER_SHARE = 0.01;
     private const TROUGH_PEAK_SHARE = 0.01;
     private const SCRIPT_OFFSET_RATIO = 0.03;
+    private const LABEL_HEIGHT_TOLERANCE = 0.2;
     private const MAX_TAIL_PAGES = 10;
     private const TAIL_SHARE = 0.35;
     private const EQUIVALENT_CHARACTERS = [
@@ -469,13 +470,19 @@ class PdfTextExtractor
             $labels = $this->getLabelPositions($candidate, $entryCount);
 
             if (count($labels) === $entryCount) {
+                $labels = $this->withoutMissizedLabels($candidate, $labels, $entryCount);
+
                 return $this->getRegion($candidate, $labels, $entryCount);
             }
         }
 
         $labels = $this->getLabelPositions($lines, $entryCount);
 
-        return count($labels) === $entryCount ? $this->getRegion($lines, $labels, $entryCount) : [];
+        if (count($labels) !== $entryCount) {
+            return [];
+        }
+
+        return $this->getRegion($lines, $this->withoutMissizedLabels($lines, $labels, $entryCount), $entryCount);
     }
 
     private function getHeadingPositions(array $lines): array
@@ -491,7 +498,16 @@ class PdfTextExtractor
         return $positions;
     }
 
-    private function getLabelPositions(array $lines, int $entryCount): array
+    /*
+     * A line opening with the next number in sequence starts that entry.
+     *
+     * A footnote marker is a number at the start of a line too, and one whose number
+     * happens to be the next one takes the entry's place and hands the resolver the
+     * footnote's text. What separates them is size: a footnote is set smaller than the
+     * bibliography. $height is the size the entries themselves are set in, measured
+     * from a first pass, and a candidate that does not match it is not a label.
+     */
+    private function getLabelPositions(array $lines, int $entryCount, ?float $height = NULL): array
     {
         $labels = [];
         $expected = 1;
@@ -499,6 +515,11 @@ class PdfTextExtractor
         foreach ($lines as $index => $line) {
 
             if ($line[0]['text'] !== (string)$expected) {
+                continue;
+            }
+
+            if ($height !== NULL
+                AND abs($this->getLineMedian($line, 'height') - $height) > self::LABEL_HEIGHT_TOLERANCE * $height) {
                 continue;
             }
 
@@ -510,6 +531,32 @@ class PdfTextExtractor
         }
 
         return $labels;
+    }
+
+    /*
+     * The first pass takes whatever opens with the right number. Its labels give the
+     * size the bibliography is set in -- one wrong line cannot move a median of many --
+     * and the second pass asks for that size, so a footnote marker loses the entry back
+     * to the line that really starts it. A second pass that cannot find every entry is
+     * discarded: better the first answer than a shorter one.
+     */
+    private function withoutMissizedLabels(array $lines, array $labels, int $entryCount): array
+    {
+        $heights = [];
+
+        foreach ($labels as $index) {
+            $heights[] = $this->getLineMedian($lines[$index], 'height');
+        }
+
+        $height = $this->getMedian($heights);
+
+        if ($height <= 0) {
+            return $labels;
+        }
+
+        $refined = $this->getLabelPositions($lines, $entryCount, $height);
+
+        return count($refined) === $entryCount ? $refined : $labels;
     }
 
     private function getRegion(array $lines, array $labels, int $entryCount): array
