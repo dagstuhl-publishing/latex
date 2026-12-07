@@ -2,6 +2,7 @@
 
 namespace Dagstuhl\Latex\Tests\Bibliography;
 
+use Dagstuhl\Latex\Bibliography\BblFile;
 use Dagstuhl\Latex\Bibliography\MacroMatcher;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Strings\StringHelper;
@@ -20,7 +21,9 @@ class MacroMatcherTest extends TestCase
         $meta = new MetadataString($text);
         $meta->expandMacros(true)->expandMacros(true)->normalizeMacro(true);
 
-        return StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()));
+        return BblFile::finishedText(
+            StringHelper::replaceMultipleWhitespacesByOneBlank(trim($meta->getString()))
+        );
     }
 
     public function testAReferenceThePageAgreesWithComesBackAsPrinted(): void
@@ -152,6 +155,38 @@ class MacroMatcherTest extends TestCase
                     .' \newblock URL: http://example.org/bh.pdf.',
                 'Anshu, A.'
             )
+        );
+    }
+
+    /*
+     * 25345/30: braces and a hyphen stand between the anchors and no macro does, so
+     * there is nothing for the page to replace. The entry holds U+2010 and the page
+     * prints ASCII; the entry is right.
+     */
+    public function testASpanWithoutAMacroKeepsWhatTheEntryHas(): void
+    {
+        $this->assertSame(
+            "Kamp. Deterministic Extractors for Bit\u{2010}Fixing Sources.",
+            $this->converted($this->resolve(
+                "\\bibitem{k} Kamp. Deterministic {Extractors} for {Bit}\u{2010}{Fixing} {Sources}.",
+                'Kamp. Deterministic Extractors for Bit-Fixing Sources.'
+            ))
+        );
+    }
+
+    /*
+     * 25356/11: \pMFCS{1981} sets "(MFCS 1981)". The closing brace stands alone in its
+     * span because the macro and the opening brace went to the page, so the macro is
+     * still printing here and the entry has no bracket of its own to offer.
+     */
+    public function testAClosingBraceOnItsOwnStillAsksThePage(): void
+    {
+        $this->assertSame(
+            'Version in the 6th Symposium (MFCS 1981).',
+            $this->converted($this->resolve(
+                '\bibitem{k} \pMFCS{1981}.',
+                'Version in the 6th Symposium (MFCS 1981).'
+            ))
         );
     }
 

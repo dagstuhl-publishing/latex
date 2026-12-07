@@ -88,13 +88,33 @@ class MacroMatcher
                 if ($last !== NULL && $pending !== [] && $piece['from'] >= $last) {
 
                     $formulas = array_filter($pending, fn(array $held): bool => $held['kind'] === 'math');
+                    $macros = array_filter($pending, fn(array $held): bool => $held['kind'] === 'macro');
+
+                    $braces = 0;
+
+                    foreach ($pending as $held) {
+                        if ($held['kind'] === 'brace') { $braces += $held['text'] === '{' ? 1 : -1; }
+                    }
 
                     /*
                      * A formula between the anchors means the page text there is its own
                      * rendering, not something a macro produced. The source formula is
                      * written instead and that span of the page is let go.
                      */
-                    if ($formulas !== []) {
+                    /*
+                     * Nothing but braces, spacing and pieces the page declined stands
+                     * between the anchors. No macro means nothing to replace, so the
+                     * page is not asked: it would only hand back its own spelling of
+                     * characters the entry already has right, a hyphen it prints as
+                     * ASCII where the entry holds U+2010.
+                     *
+                     * The braces have to balance for that to hold. A closing brace on
+                     * its own belongs to a group that opened inside a span already
+                     * taken from the page, so the macro that opened it is still being
+                     * printed here -- \pMFCS{1981} sets "(MFCS 1981)", and the entry
+                     * has nothing to put in place of that bracket.
+                     */
+                    if ($formulas !== [] OR ($macros === [] AND $braces === 0)) {
                         /*
                          * The span cannot be split between the formula's own rendering and
                          * whatever the macros beside it produced, so none of it is taken
