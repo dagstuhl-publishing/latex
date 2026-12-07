@@ -99,6 +99,24 @@ class PdfTextExtractor
                 array_merge($latexString->getMacros('path'), $latexString->getMacros('url'))
             );
 
+            /*
+             * A break macro with nothing but word characters on either side says the
+             * author split one word to make it fit. The page then shows the halves on
+             * two lines and pdftotext hands back two words, so only the entry still
+             * knows they belong together. A break with a space beside it is left
+             * alone: the page shows a space there too.
+             */
+            if (preg_match_all(
+                '/([^\s{}\\\\]+)\\\\(?:linebreak|newline|break)([^\s{}\\\\]+)/',
+                $entries[$number - 1] ?? '',
+                $broken,
+                PREG_SET_ORDER
+            )) {
+                foreach ($broken as $match) {
+                    $unbreakables[] = $match[1].$match[2];
+                }
+            }
+
             $converted = $this->getConvertedEntry($entries[$number - 1] ?? '');
 
             $stripped = preg_replace('/\\\\[a-zA-Z]+|[{}]/', '', $converted);

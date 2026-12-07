@@ -59,4 +59,33 @@ class PdfTextExtractorTest extends TestCase
 
         $this->assertSame($first, $this->call('withoutMissizedLabels', $lines, $first, 3));
     }
+
+    private function joined(string $entry, array $tokens): array
+    {
+        return $this->call('joinBrokenTokens', [ 1 => $tokens ], [ 0 => $entry ])[1];
+    }
+
+    /*
+     * 23976/12: the author split an swh identifier with \linebreak so it would fit.
+     * The page shows the halves on two lines and pdftotext hands back two words; only
+     * the entry still knows they are one.
+     */
+    public function testAWordSplitByABreakMacroComesBackWhole(): void
+    {
+        $this->assertSame(
+            [ 'swhId:', 'swh:1:dir:e82fa8e26998cfb', '(visited' ],
+            $this->joined(
+                '\bibitem{k} Software, swhId: \texttt{swh:1:dir:e82fa8e\linebreak26998cfb} (visited on 2026-02-02).',
+                [ 'swhId:', 'swh:1:dir:e82fa8e', '26998cfb', '(visited' ]
+            )
+        );
+    }
+
+    public function testABreakWithASpaceBesideItLeavesTheWordsApart(): void
+    {
+        $this->assertSame(
+            [ 'one', 'two' ],
+            $this->joined('\bibitem{k} one \linebreak two', [ 'one', 'two' ])
+        );
+    }
 }
