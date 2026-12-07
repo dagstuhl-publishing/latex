@@ -38,11 +38,21 @@ class MacroMatcher
      * Pieces held back, written as the source wrote them, because nothing anchored
      * them to the page.
      */
+    /*
+     * What was held between two anchors, written out because the page could not be
+     * asked about it.
+     *
+     * A macro that prints nothing is left out. The page can never account for it, and
+     * the bbl reader does not keep it either -- it strips \newblock outright -- so
+     * writing it here would put back something neither route produces. This is the
+     * opposite of an invisible character, which the bbl reader does keep.
+     */
     private function flush(array $pending): string
     {
         $out = '';
 
         foreach ($pending as $held) {
+            if ($held['kind'] === 'macro' AND $this->splitter->droppable($held['text'])) { continue; }
             $out .= $held['text'];
         }
 
@@ -91,10 +101,7 @@ class MacroMatcher
                          * from the page: the source stands for all of it, and the
                          * conversion downstream makes of it what it makes of the bbl.
                          */
-                        foreach ($pending as $held) {
-                            if ($held['kind'] === 'macro' AND $this->splitter->droppable($held['text'])) { continue; }
-                            $out .= $held['text'];
-                        }
+                        $out .= $this->flush($pending);
                     } else {
                         $out .= mb_substr($pdf, $last, $piece['from'] - $last);
                     }

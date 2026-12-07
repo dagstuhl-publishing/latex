@@ -138,5 +138,21 @@ class MacroMatcherTest extends TestCase
         }
     }
 
+    /*
+     * 25355/6: the page could not confirm the text around them, so the span fell to
+     * flush(). A macro that prints nothing must not come back that way -- the bbl
+     * reader strips \newblock, so neither route ever produces it.
+     */
+    public function testAMacroThatPrintsNothingDoesNotSurviveAnUnmatchedSpan(): void
+    {
+        $this->assertSame(
+            'Anshu, A. Limitations on 4-local hamiltonians, 2022. URL: http://example.org/bh.pdf.',
+            $this->resolve(
+                '\bibitem{k} Anshu, A. \newblock Limitations on 4-local hamiltonians, 2022.'
+                    .' \newblock URL: http://example.org/bh.pdf.',
+                'Anshu, A.'
+            )
+        );
+    }
 
 }
