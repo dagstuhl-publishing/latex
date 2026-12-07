@@ -241,7 +241,7 @@ class Bibliography
     /**
      * @return string[][]
      */
-    public function getReferences(string $referenceSource = self::REFERENCE_SOURCE_BBL): array
+    public function getReferences(string $referenceSource = self::REFERENCE_SOURCE_BBL, bool $objects = false): array
     {
         $bibStyle = $this->getBibStyle();
 
@@ -254,13 +254,14 @@ class Bibliography
             case self::BIB_STYLE_INVALID:
 
                 if ($referenceSource === self::REFERENCE_SOURCE_BBL) {
-                    $references = $this->bblFile->getReferences(false);
+                    $references = $this->bblFile->getReferences($objects);
                 }
                 elseif ($referenceSource === self::REFERENCE_SOURCE_PDF) {
-                    $references = array_map(
-                        fn(Reference $reference): array => $reference->toArray(true),
-                        $this->getReferencesFromPage($this->bblFile->getReferences())
-                    );
+                    $resolved = $this->getReferencesFromPage($this->bblFile->getReferences());
+
+                    $references = $objects
+                        ? $resolved
+                        : array_map(fn(Reference $reference): array => $reference->toArray(true), $resolved);
                 }
                 break;
         }
