@@ -280,6 +280,18 @@ class Bibliography
      * @param Reference[] $references
      * @return Reference[]
      */
+    /*
+     * Whether the bbl reader has already said everything there is to say.
+     *
+     * Its answer is the text it produced for this entry, not whether some macro could
+     * be converted on its own: \ss converts by itself and the reader still leaves
+     * \ssmann standing, and that entry is one the page has to settle.
+     */
+    private function settledByTheReader(string $text): bool
+    {
+        return !str_contains($text, '\\');
+    }
+
     public function getReferencesFromPage(array $references, ?string $pdfPath = NULL): array
     {
         $entries = [];
@@ -301,6 +313,21 @@ class Bibliography
         );
 
         return array_map(function (Reference $reference) use ($printed): Reference {
+
+            /*
+             * The page is read because the bbl reader leaves macros standing that only
+             * the typeset page can settle. Where it has left none, there is nothing to
+             * settle, and reading the page anyway puts its reading of a glyph in place
+             * of a character the reader already had right: it sets {\DJ} as Đ, which
+             * comes back off the page as Ð.
+             *
+             * This asks the reader's own answer for this entry, not whether a macro
+             * could be converted somewhere. \ss converts on its own and the reader
+             * still leaves \ssmann standing, and that entry is one the page settles.
+             */
+            if ($this->settledByTheReader($reference->text)) {
+                return $reference;
+            }
 
             $resolved = $this->resolve(
                 $reference->internalData['originalString'] ?? '',

@@ -37,10 +37,6 @@ class MacroMatcher
     /*
      * Pieces held back, written as the source wrote them, because nothing anchored
      * them to the page.
-     */
-    /*
-     * What was held between two anchors, written out because the page could not be
-     * asked about it.
      *
      * A macro that prints nothing is left out. The page can never account for it, and
      * the bbl reader does not keep it either -- it strips \newblock outright -- so
