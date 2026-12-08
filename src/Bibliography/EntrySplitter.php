@@ -12,13 +12,19 @@ arguments print as one thing and no part of the page belongs to the name alone.
 class EntrySplitter
 {
     /*
-     * Both tables are held here rather than borrowed from the Bibliography namespace.
-     * Sharing them would make the two implementations agree about what a macro is and
-     * how many arguments it takes, which is a large part of what they are supposed to
-     * decide separately -- and an answer two implementations reach by consulting one
-     * table is not two answers.
+     * How much of the source a macro takes with it, which is not the same question
+     * the parser's own table answers.
+     *
+     * LatexParser has a MACROS_BY_ARGUMENT_COUNT too, and merging the two would be a
+     * mistake: its table says what the parser binds while building a tree, and the
+     * two already disagree on purpose -- \dutchPrefix is 2 here and 1 there. The
+     * name is different here so that nobody unifies them by eye.
+     *
+     * (It was once held apart for another reason, that a second implementation had
+     * to reach its own answer. That implementation was retired on 2026-12-07 and
+     * that reason is gone; this one is not.)
      */
-    private const MACROS_BY_ARGUMENT_COUNT = [
+    private const MACRO_ARGUMENTS = [
         [
             '\newblock', '\em', '\rm', '\bf', '\it', '\tt', '\sc', '\sf', '\cal',
             '\ttfamily', '\rmfamily', '\sffamily', '\itshape', '\bfseries', '\scshape',
@@ -65,7 +71,7 @@ class EntrySplitter
 
     public function arity(string $macro): int
     {
-        foreach (self::MACROS_BY_ARGUMENT_COUNT as $count => $macros) {
+        foreach (self::MACRO_ARGUMENTS as $count => $macros) {
             if (in_array($macro, $macros, true)) { return $count; }
         }
 

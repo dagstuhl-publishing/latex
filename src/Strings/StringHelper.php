@@ -146,18 +146,22 @@ abstract class StringHelper
         return preg_replace('/[\n\b\r]+/', ' ', $string);
     }
 
-    public static function replaceTildeByBlank(string|array $stringOrArray): string|array
+    /*
+     * $bareOnly leaves \~ alone, which is the accent macro's name rather than a
+     * non-breaking space. Callers that want every tilde keep the default.
+     */
+    public static function replaceTildeByBlank(string|array $stringOrArray, bool $bareOnly = false): string|array
     {
         if (!is_array($stringOrArray)) {
             $string = $stringOrArray;
 
-            return preg_replace('/\~/', ' ', $string);
+            return preg_replace($bareOnly ? '/(?<!\\\\)~/u' : '/\~/', ' ', $string);
         }
         else {
             $array = $stringOrArray;
 
             foreach($array as $key=>$string) {
-                $array[$key] = self::replaceTildeByBlank($string);
+                $array[$key] = self::replaceTildeByBlank($string, $bareOnly);
             }
 
             return $array;

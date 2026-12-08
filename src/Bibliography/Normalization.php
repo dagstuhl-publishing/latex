@@ -2,6 +2,8 @@
 
 namespace Dagstuhl\Latex\Bibliography;
 
+use Dagstuhl\Latex\Strings\StringHelper;
+
 /*
 How the two sides are made comparable before anything is looked for.
 
@@ -12,16 +14,34 @@ the folded page is a position in the page itself, so nothing has to be mapped ba
 */
 class Normalization
 {
-    private const FOLD = [
-        '–' => '-', '—' => '-', '−' => '-', '‐' => '-', '‑' => '-',
-        '’' => "'", '‘' => "'", 'ʼ' => "'", '`' => "'",
-        '“' => '"', '”' => '"', '„' => '"',
-        "\u{00A0}" => ' ', "\u{2009}" => ' ', "\u{2002}" => ' ', "\u{2003}" => ' ',
+    /*
+     * Which characters stand for the same thing, for everyone in this namespace.
+     *
+     * The extractor asks the same question when it decides whether two tokens it
+     * joined say what the entry says, and it used to keep its own table. The two
+     * drifted: this one folded the en and em space and not the narrow no-break
+     * space, the other the reverse. The union is what both meant.
+     */
+    public const EQUIVALENT = [
+        '-' => [ '–', '—', '−', '‐', '‑' ],
+        "'" => [ '’', '‘', 'ʼ', '`' ],
+        '"' => [ '“', '”', '„' ],
+        ' ' => [ "\u{00A0}", "\u{2009}", "\u{202F}", "\u{2002}", "\u{2003}" ],
+    ];
+
+    /*
+     * The same, where it takes more than one character to write it. These are kept
+     * apart because fold() may not use them: it maps one character to one character
+     * so that a position in the folded page is a position in the page.
+     */
+    public const SEQUENCES = [
+        '-' => [ '---', '--' ],
+        '"' => [ '``', "''" ],
     ];
 
     public function collapse(string $text): string
     {
-        return trim(preg_replace('/\s+/u', ' ', $text));
+        return trim(StringHelper::replaceMultipleWhitespacesByOneBlank($text));
     }
 
     public function decomment(string $text): string
@@ -47,12 +67,22 @@ class Normalization
          * turns a tilde into a space downstream regardless, which is why the bbl
          * reader lifts its url out before normalising and splices it back after.
          */
-        return preg_replace('/(?<!\\\\)~/u', ' ', $text);
+        return StringHelper::replaceTildeByBlank($text, true);
     }
 
     public function fold(string $text): string
     {
-        return implode('', array_map(fn(string $c): string => self::FOLD[$c] ?? $c, mb_str_split($text)));
+        static $map = NULL;
+
+        if ($map === NULL) {
+            $map = [];
+
+            foreach (self::EQUIVALENT as $target => $characters) {
+                foreach ($characters as $character) { $map[$character] = $target; }
+            }
+        }
+
+        return implode('', array_map(fn(string $c): string => $map[$c] ?? $c, mb_str_split($text)));
     }
     /*
      * What a piece is looked for as. fold() alone cannot do this: it maps one
@@ -62,8 +92,17 @@ class Normalization
      */
     public function searchable(string $text): string
     {
-        return $this->fold(strtr($text, [
-            '---' => '-', '--' => '-', '``' => '"', "''" => '"',
+        static $sequences = NULL;
+
+        if ($sequences === NULL) {
+            $sequences = [];
+
+            foreach (self::SEQUENCES as $target => $list) {
+                foreach ($list as $sequence) { $sequences[$sequence] = $target; }
+            }
+        }
+
+        return $this->fold(strtr($text, $sequences + [
 
             /*
              * A soft hyphen sets no glyph, so the page cannot show one and a piece

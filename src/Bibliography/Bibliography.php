@@ -303,9 +303,13 @@ class Bibliography
         ksort($entries);
 
         /*
-         * Every entry is read off the page. The check that used to stand here
-         * asked an entry's macros whether the page could say anything the bbl
-         * does not; the matcher has no macro analysis to ask.
+         * The page is extracted for every entry, whichever of them end up using it.
+         *
+         * A check once stood here that asked an entry's own macros whether the page
+         * could say anything the bbl does not. It needed a list of which macros set a
+         * glyph, it went wrong on \url, \href and \path, and it went altogether when
+         * the resolver that could do that analysis did. The check below asks the bbl
+         * reader's answer instead, which needs no list and no analysis.
          */
         $printed = (new PdfTextExtractor())->getPdfTokens(
             $pdfPath ?? $this->latexFile->getPath('pdf'),

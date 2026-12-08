@@ -28,13 +28,6 @@ class PdfTextExtractor
     private const TOUCHING_SHARE = 0.02;
     private const MAX_TAIL_PAGES = 10;
     private const TAIL_SHARE = 0.35;
-    private const EQUIVALENT_CHARACTERS = [
-        'dash' => [ '-', '–', '—', '−', '‐', '‑', '--', '---' ],
-        'apostrophe' => [ "'", '’', '‘', 'ʼ', '`' ],
-        'quote' => [ '"', '“', '”', '„', '``', "''" ],
-        'space' => [ ' ', ' ', ' ', ' ', '~' ]
-    ];
-
     public const SUPERSCRIPTS = [
         '0' => "\u{2070}", '1' => "\u{00B9}", '2' => "\u{00B2}", '3' => "\u{00B3}", '4' => "\u{2074}",
         '5' => "\u{2075}", '6' => "\u{2076}", '7' => "\u{2077}", '8' => "\u{2078}", '9' => "\u{2079}",
@@ -65,21 +58,35 @@ class PdfTextExtractor
         return $normalized === false ? $word : $normalized;
     }
 
+    /*
+     * The entry written the way the page would show it, so the two can be compared.
+     * Which characters count as the same is Normalization's table, the one the
+     * matcher anchors with: the extractor kept its own until the two drifted apart
+     * over which spaces to fold.
+     *
+     * A tilde is a space here although it is not in that table, because the text
+     * this is given comes straight from the entry and has not been through
+     * tildes().
+     */
     private function canonicalize(string $text): string
     {
-        foreach (self::EQUIVALENT_CHARACTERS as $characters) {
-            $text = str_replace($characters, $characters[0], $text);
+        foreach (Normalization::EQUIVALENT as $target => $characters) {
+            $text = str_replace($characters, $target, $text);
         }
 
-        return preg_replace('/-+/', '-', $text);
+        foreach (Normalization::SEQUENCES as $target => $sequences) {
+            $text = str_replace($sequences, $target, $text);
+        }
+
+        return preg_replace('/-+/', '-', str_replace('~', ' ', $text));
     }
 
     private function getDashPattern(): string
     {
-        return '~['.preg_quote(implode('', self::EQUIVALENT_CHARACTERS['dash']), '~').']$~u';
+        return '~['.preg_quote('-'.implode('', Normalization::EQUIVALENT['-']), '~').']$~u';
     }
 
-    private function getConvertedEntry(string $entry): string
+    private function normalizedEntry(string $entry): string
     {
         try {
             return (new MetadataString($entry))->normalizeMacro(true)->getString();
@@ -118,7 +125,7 @@ class PdfTextExtractor
                 }
             }
 
-            $converted = $this->getConvertedEntry($entries[$number - 1] ?? '');
+            $converted = $this->normalizedEntry($entries[$number - 1] ?? '');
 
             $stripped = preg_replace('/\\\\[a-zA-Z]+|[{}]/', '', $converted);
 
