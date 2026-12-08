@@ -921,13 +921,25 @@ class PdfTextExtractor
      * a page number as a label, and in a bibliography that is common enough to drag
      * the two columns together until they cannot be told apart.
      */
+    /*
+     * What a line's indents are measured against: its own column of its own page.
+     *
+     * Measuring a page as one piece puts the medians of two columns together, and
+     * then every line of the left column starts left of them and reads as a margin
+     * note. That is how the entries of a left column were lost.
+     */
+    private function block(array $line): string
+    {
+        return $line[0]['page'].':'.($line[0]['column'] ?? 0);
+    }
+
     private function getColumns(array $lines, array $labelKeys): array
     {
         $columns = [];
 
         foreach ($lines as $line) {
             $kind = isset($labelKeys[$line[0]['page'].':'.$line[0]['center']]) ? 'label' : 'continuation';
-            $columns[$line[0]['page']][$kind][] = $line[0]['x'];
+            $columns[$this->block($line)][$kind][] = $line[0]['x'];
         }
 
         return array_map(
@@ -948,7 +960,7 @@ class PdfTextExtractor
      */
     private function isMarginLine(array $line, array $columns): bool
     {
-        $page = $columns[$line[0]['page']] ?? [];
+        $page = $columns[$this->block($line)] ?? [];
 
         if (!isset($page['label'], $page['continuation']) OR ctype_digit($line[0]['text'])) {
             return false;
@@ -959,7 +971,7 @@ class PdfTextExtractor
 
     private function isOutsideBibliography(array $line, array $columns): bool
     {
-        $page = $columns[$line[0]['page']] ?? [];
+        $page = $columns[$this->block($line)] ?? [];
 
         if (!isset($page['label'], $page['continuation'])) {
             return false;

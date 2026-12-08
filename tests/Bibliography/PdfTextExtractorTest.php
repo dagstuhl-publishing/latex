@@ -227,4 +227,43 @@ class PdfTextExtractorTest extends TestCase
             $this->call('longestRun', [ 96, 97, 2838, 98, 99 ])
         );
     }
+
+    private function placed(string $text, float $x, float $y, int $column): array
+    {
+        $word = $this->word($text, $x, $x + 10, $y);
+        $word['column'] = $column;
+
+        return [ $word ];
+    }
+
+    /*
+     * p002-Lacerda: measuring a page as one piece averages the indents of both its
+     * columns, and then every line of the left column starts left of the result and
+     * reads as a margin note. Three entries were lost that way, and the token walk,
+     * which waits for the first label, then produced nothing for the whole paper.
+     */
+    public function testEachColumnIsMeasuredAgainstItsOwnIndents(): void
+    {
+        $lines = [
+            $this->placed('1', 100.0, 10.0, 0),
+            $this->placed('continued', 120.0, 20.0, 0),
+            $this->placed('5', 300.0, 10.0, 1),
+            $this->placed('continued', 320.0, 20.0, 1),
+        ];
+
+        $columns = $this->call('getColumns', $lines, [ '1:10' => true ]);
+
+        $this->assertSame(
+            [
+                '1:0' => [ 'label' => 100.0, 'continuation' => 120.0 ],
+                '1:1' => [ 'label' => 300.0, 'continuation' => 320.0 ],
+            ],
+            $columns
+        );
+
+        $this->assertFalse(
+            $this->call('isMarginLine', $lines[1], $columns),
+            'a left-column line is not a margin note for starting left of the right column'
+        );
+    }
 }
