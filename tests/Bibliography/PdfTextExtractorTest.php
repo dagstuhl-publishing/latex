@@ -116,4 +116,115 @@ class PdfTextExtractorTest extends TestCase
         $this->assertTrue($this->call('isGlued', $previous, $this->box(331.9, 336.0), 0.88));
         $this->assertFalse($this->call('isGlued', $previous, $this->box(332.6, 336.0), 0.88));
     }
+
+    private function word(string $text, float $x, float $right, float $y): array
+    {
+        return [ 'text' => $text, 'x' => $x, 'right' => $right, 'center' => $y,
+                 'bottom' => $y + 3, 'height' => 8.0, 'page' => 1 ];
+    }
+
+    /* two columns of entries, the right one carrying on from the left */
+    private function twoColumnPage(): array
+    {
+        $words = [];
+
+        foreach ([ [ 10.0, '1', '3' ], [ 30.0, '2', '4' ] ] as [ $y, $leftLabel, $rightLabel ]) {
+            $words[] = $this->word($leftLabel, 100, 110, $y);
+            $words[] = $this->word('Author', 120, 200, $y);
+            $words[] = $this->word($rightLabel, 300, 310, $y);
+            $words[] = $this->word('Author', 320, 400, $y);
+            $words[] = $this->word('continued', 120, 200, $y + 10);
+            $words[] = $this->word('continued', 320, 400, $y + 10);
+        }
+
+        return $words;
+    }
+
+    public function testTheGutterIsFoundWhereTheEntriesCarryOnAcrossIt(): void
+    {
+        $this->assertSame([ 250.0, NULL ], $this->call('columnSplit', $this->twoColumnPage()));
+    }
+
+    /*
+     * A hanging indent is a strip of empty page too. What it has not got is entries
+     * on its left carrying on into entries on its right, so no width or balance has
+     * to be named to tell the two apart.
+     */
+    public function testAHangingIndentIsNotMistakenForAGutter(): void
+    {
+        $words = [];
+
+        foreach ([ [ 10.0, '1' ], [ 30.0, '2' ], [ 50.0, '3' ] ] as [ $y, $label ]) {
+            $words[] = $this->word($label, 100, 110, $y);
+            $words[] = $this->word('Author and title of the entry', 130, 400, $y);
+            $words[] = $this->word('continued across a second line', 130, 400, $y + 10);
+        }
+
+        $this->assertNull($this->call('columnSplit', $words));
+    }
+
+    /*
+     * Where the bibliography opens partway down a page, the paper above it is still
+     * set across the full width. Splitting those lines would tear each of them in
+     * two, and the right halves would come back as a column that is not there.
+     */
+    public function testTheSplitHoldsOnlyBelowTheHeading(): void
+    {
+        $words = array_merge(
+            [ $this->word('References', 100, 160, 5.0) ],
+            $this->twoColumnPage()
+        );
+
+        $this->assertSame([ 250.0, 5.0 ], $this->call('columnSplit', $words));
+    }
+
+    /*
+     * The split is measured below the heading and must be applied there too. A line
+     * of the paper above it runs the full width, and cutting it at the gutter leaves
+     * two halves that come back as lines of a column that does not exist there.
+     */
+    public function testALineAboveTheHeadingIsNotTornInTwo(): void
+    {
+        $words = array_merge(
+            [
+                $this->word('full', 100, 200, 2.0),
+                $this->word('width', 300, 400, 2.0),
+                $this->word('References', 100, 160, 5.0),
+            ],
+            $this->twoColumnPage()
+        );
+
+        $assigned = $this->call('inColumns', $words);
+
+        $this->assertSame(0, $assigned[0]['column'], 'left half of a full-width line');
+        $this->assertSame(0, $assigned[1]['column'], 'right half of the same line');
+
+        $beneath = array_filter(
+            $assigned,
+            fn(array $word): bool => $word['center'] >= 10.0 AND $word['x'] >= 300
+        );
+
+        $this->assertNotSame([], $beneath);
+
+        foreach ($beneath as $word) {
+            $this->assertSame(1, $word['column'], 'right of the gutter, below the heading');
+        }
+    }
+
+    public function testAColumnBreakEndsTheFlowJustAsAPageBreakDoes(): void
+    {
+        $here = [ [ 'page' => 1, 'column' => 0, 'center' => 10.0 ] ];
+
+        $this->assertTrue($this->call('flowsOn', $here, [ [ 'page' => 1, 'column' => 0, 'center' => 20.0 ] ]));
+        $this->assertFalse($this->call('flowsOn', $here, [ [ 'page' => 1, 'column' => 1, 'center' => 20.0 ] ]));
+        $this->assertFalse($this->call('flowsOn', $here, [ [ 'page' => 2, 'column' => 0, 'center' => 20.0 ] ]));
+    }
+
+    public function testARunStepsOverANumberThatOpensNoEntry(): void
+    {
+        $this->assertSame(
+            [ 96, 97, 98, 99 ],
+            $this->call('longestRun', [ 96, 97, 2838, 98, 99 ])
+        );
+    }
 }

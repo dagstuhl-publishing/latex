@@ -415,6 +415,236 @@ class PdfTextExtractor
         return $script;
     }
 
+    /*
+     * The words of a page grouped by the line they sit on, the lines in reading
+     * order and each line's words from left to right.
+     */
+    /*
+     * Whether two lines are set one under the other, which a column break ends just
+     * as a page break does: the next line starts again at the top, so the distance
+     * between them says nothing about whether the bibliography carries on.
+     */
+    private function flowsOn(?array $previous, ?array $line): bool
+    {
+        return $previous !== NULL AND $line !== NULL
+            AND $previous[0]['page'] === $line[0]['page']
+            AND ($previous[0]['column'] ?? 0) === ($line[0]['column'] ?? 0);
+    }
+
+    private function byBaseline(array $words): array
+    {
+        usort($words, fn(array $a, array $b) => $a['center'] <=> $b['center']);
+
+        $baselines = [];
+        $center = NULL;
+
+        foreach ($words as $word) {
+            if ($center === NULL OR abs($word['center'] - $center) > self::LINE_TOLERANCE) {
+                $baselines[] = [];
+                $center = $word['center'];
+            }
+
+            $baselines[count($baselines) - 1][] = $word;
+        }
+
+        return array_map(function (array $line): array {
+            usort($line, fn(array $a, array $b) => $a['x'] <=> $b['x']);
+
+            return $line;
+        }, $baselines);
+    }
+
+    /*
+     * The page without what is set apart from its body: the running header above and
+     * the page number below. Which lines those are is not assumed -- they are the
+     * ones the page's own line spacing leaves standing alone, the same measure
+     * getRegion() uses to find where the bibliography stops.
+     *
+     * They matter here because a running header runs the width of the page and lays
+     * ink straight across the gutter, which is enough to hide it.
+     */
+    private function withoutPageFurniture(array $baselines): array
+    {
+        if (count($baselines) < 3) {
+            return $baselines;
+        }
+
+        $gaps = [];
+
+        for ($i = 1; $i < count($baselines); $i++) {
+            $gaps[] = $baselines[$i][0]['center'] - $baselines[$i - 1][0]['center'];
+        }
+
+        $threshold = 2 * $this->getMedian($gaps);
+
+        if ($threshold <= 0) {
+            return $baselines;
+        }
+
+        $first = 0;
+        $last = count($baselines) - 1;
+
+        while ($first < $last AND $gaps[$first] > $threshold) { $first++; }
+        while ($last > $first AND $gaps[$last - 1] > $threshold) { $last--; }
+
+        return array_slice($baselines, $first, $last - $first + 1);
+    }
+
+    /*
+     * The numbers that open a line on one side of a band, in the order they are read.
+     */
+    private function openingNumbers(array $baselines, ?float $from, ?float $to): array
+    {
+        $numbers = [];
+
+        foreach ($baselines as $line) {
+
+            $side = array_values(array_filter(
+                $line,
+                fn(array $word): bool => ($from === NULL OR $word['right'] <= $from)
+                    AND ($to === NULL OR $word['x'] >= $to)
+            ));
+
+            if ($side !== [] AND ctype_digit($side[0]['text'])) {
+                $numbers[] = (int) $side[0]['text'];
+            }
+        }
+
+        return $numbers;
+    }
+
+    /*
+     * The longest stretch of those numbers that counts up one at a time.
+     *
+     * Not every line that opens with a number opens an entry: a continuation line can
+     * begin with a page number, and one did -- 2838 sits between 104 and 105 in the
+     * left column of page 34. Asking for the run rather than for the whole list steps
+     * over it, which is what getLabelPositions() does when it looks for the number it
+     * is waiting for and passes over everything else.
+     */
+    private function longestRun(array $numbers): array
+    {
+        $best = [];
+
+        foreach ($numbers as $start => $first) {
+
+            $run = [ $first ];
+
+            for ($i = $start + 1; $i < count($numbers); $i++) {
+                if ($numbers[$i] === end($run) + 1) { $run[] = $numbers[$i]; }
+            }
+
+            if (count($run) > count($best)) { $best = $run; }
+        }
+
+        return $best;
+    }
+
+    /*
+     * Where a page's references are set in two columns, the x the second one begins
+     * at and the height below which that holds; NULL where they are not.
+     *
+     * The height matters because a page can be one column where the paper is still
+     * running and two where the bibliography has started. Measuring the gutter below
+     * the heading and then applying it to the whole page cuts every full-width line
+     * above it in half, and those halves come back as lines of a column that does not
+     * exist there.
+     *
+     * Nothing is assumed about where the gutter runs or how wide it is. Every strip
+     * of the page that carries no ink at all is a candidate, and what settles it is
+     * the enumeration: the entries right of the gutter carry on from the ones left of
+     * it. A hanging indent is a strip of that kind too -- it has the labels on one
+     * side and nothing but text on the other, so it is never mistaken for a gutter,
+     * and no width or balance has to be named to say so.
+     */
+    private function columnSplit(array $words): ?array
+    {
+        $below = NULL;
+
+        $baselines = $this->withoutPageFurniture($this->byBaseline($words));
+
+        /*
+         * Where the bibliography opens on this page, what stands above the heading is
+         * the body of the paper, set across the full width, and it lays ink over the
+         * gutter the references are about to use.
+         */
+        foreach ($baselines as $index => $line) {
+            if (count($line) === 1 AND $line[0]['text'] === self::BIBLIOGRAPHY_HEADING) {
+                $below = $line[0]['center'];
+                $baselines = array_slice($baselines, $index + 1);
+                break;
+            }
+        }
+
+        if ($baselines === []) {
+            return NULL;
+        }
+
+        $covered = [];
+
+        foreach ($baselines as $line) {
+            foreach ($line as $word) {
+                for ($i = (int) floor($word['x']); $i <= (int) ceil($word['right']); $i++) {
+                    $covered[$i] = true;
+                }
+            }
+        }
+
+        if ($covered === []) {
+            return NULL;
+        }
+
+        $keys = array_keys($covered);
+        $bands = [];
+        $start = NULL;
+
+        for ($i = min($keys); $i <= max($keys); $i++) {
+            if (!isset($covered[$i])) { $start ??= $i; }
+            elseif ($start !== NULL) { $bands[] = [ $start, $i - 1 ]; $start = NULL; }
+        }
+
+        usort($bands, fn(array $a, array $b) => ($b[1] - $b[0]) <=> ($a[1] - $a[0]));
+
+        foreach ($bands as [ $from, $to ]) {
+
+            $left = $this->longestRun($this->openingNumbers($baselines, $from, NULL));
+            $right = $this->longestRun($this->openingNumbers($baselines, NULL, $to));
+
+            if ($left !== [] AND $right !== [] AND $right[0] === end($left) + 1) {
+                return [ (float) ($from + $to) / 2, $below ];
+            }
+        }
+
+        return NULL;
+    }
+
+    /*
+     * Each word told which column of its page it belongs to. One column everywhere
+     * means column 0 everywhere, and the ordering below is then the one this has
+     * always used.
+     */
+    private function inColumns(array $words): array
+    {
+        $byPage = [];
+
+        foreach ($words as $index => $word) {
+            $byPage[$word['page']][$index] = $word;
+        }
+
+        foreach ($byPage as $page => $pageWords) {
+
+            $split = $this->columnSplit($pageWords);
+
+            foreach ($pageWords as $index => $word) {
+                $words[$index]['column'] = ($split !== NULL
+                    && $word['x'] >= $split[0]
+                    && ($split[1] === NULL || $word['center'] > $split[1])) ? 1 : 0;
+            }
+        }
+
+        return $words;
+    }
+
     private function getPdfLines(?string $pdfPath, ?int $first = NULL, ?int $last = NULL): array
     {
         if ($pdfPath === NULL OR !Filesystem::fileExists($pdfPath)) {
@@ -450,20 +680,25 @@ class PdfTextExtractor
             }
         }
 
+        $words = $this->inColumns($words);
+
         usort($words, fn(array $a, array $b) =>
-            [ $a['page'], $a['center'] ] <=> [ $b['page'], $b['center'] ]);
+            [ $a['page'], $a['column'], $a['center'] ] <=> [ $b['page'], $b['column'], $b['center'] ]);
 
         $lines = [];
         $index = -1;
         $center = NULL;
         $page = NULL;
+        $column = NULL;
 
         foreach ($words as $word) {
 
-            if ($word['page'] !== $page OR abs($word['center'] - $center) > self::LINE_TOLERANCE) {
+            if ($word['page'] !== $page OR $word['column'] !== $column
+                OR abs($word['center'] - $center) > self::LINE_TOLERANCE) {
                 $index++;
                 $center = $word['center'];
                 $page = $word['page'];
+                $column = $word['column'];
             }
 
             $lines[$index][] = $word;
@@ -618,7 +853,7 @@ class PdfTextExtractor
 
         for ($index = $labels[$entryCount] + 1; isset($lines[$index]); $index++) {
 
-            $gap = $lines[$index][0]['page'] === $lines[$index - 1][0]['page']
+            $gap = $this->flowsOn($lines[$index - 1] ?? NULL, $lines[$index])
                 ? $lines[$index][0]['center'] - $lines[$index - 1][0]['center']
                 : INF;
 
@@ -643,7 +878,7 @@ class PdfTextExtractor
             $previous = $lines[$index - 1] ?? NULL;
 
             if ($previous !== NULL
-                AND $previous[0]['page'] === $line[0]['page']
+                AND $this->flowsOn($previous, $line)
                 AND $line[0]['center'] - $previous[0]['center'] < $median / 2) {
 
                 $line = array_merge(array_pop($merged), $line);
@@ -662,7 +897,7 @@ class PdfTextExtractor
         $gaps = [];
 
         foreach ($lines as $index => $line) {
-            if (isset($lines[$index - 1]) && $lines[$index - 1][0]['page'] === $line[0]['page']) {
+            if ($this->flowsOn($lines[$index - 1] ?? NULL, $line)) {
                 $gaps[] = $line[0]['center'] - $lines[$index - 1][0]['center'];
             }
         }
@@ -756,7 +991,7 @@ class PdfTextExtractor
         foreach ($lines as $line) {
 
             $samePage = (
-                $previous !== NULL AND $previous[0]['page'] === $line[0]['page']
+                $this->flowsOn($previous, $line)
             );
 
             $breaks = (
@@ -810,7 +1045,7 @@ class PdfTextExtractor
         $gaps = [];
 
         foreach ($lines as $index => $line) {
-            $gaps[$index] = isset($lines[$index - 1]) && $lines[$index - 1][0]['page'] === $line[0]['page']
+            $gaps[$index] = $this->flowsOn($lines[$index - 1] ?? NULL, $line)
                 ? $line[0]['center'] - $lines[$index - 1][0]['center']
                 : INF;
         }
