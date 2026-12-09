@@ -25,6 +25,7 @@ class PdfTextExtractor
     private const TROUGH_PEAK_SHARE = 0.01;
     private const SCRIPT_OFFSET_RATIO = 0.03;
     private const LABEL_HEIGHT_TOLERANCE = 0.2;
+    private const SIZE_SAMPLE = 12;
     private const TOUCHING_SHARE = 0.02;
     private const MAX_TAIL_PAGES = 10;
     private const TAIL_SHARE = 0.35;
@@ -210,9 +211,15 @@ class PdfTextExtractor
 
         $lines = $this->getBibliographyLines($allLines, $entryCount);
 
-        // A miss only needs the pages not read yet, not the document again.
+        /*
+         * A miss reads the document again, whole. Reading only the pages not yet read
+         * and putting the two together was cheaper, but which columns a page has is
+         * decided from the bibliography's heading, and a tail that does not reach back
+         * to the heading gets no columns at all -- the bibliography then came back
+         * split on the pages before the cut and merged on the pages after it.
+         */
         if (count($lines) === 0 AND $partial) {
-            $allLines = array_merge($this->getPdfLines($pdfPath, 1, $pages - $window), $allLines);
+            $allLines = $this->getPdfLines($pdfPath);
             $lines = $this->getBibliographyLines($allLines, $entryCount);
         }
 
@@ -455,37 +462,137 @@ class PdfTextExtractor
     }
 
     /*
-     * The page without what is set apart from its body: the running header above and
-     * the page number below. Which lines those are is not assumed -- they are the
-     * ones the page's own line spacing leaves standing alone, the same measure
-     * getRegion() uses to find where the bibliography stops.
+     * How far each line sits below the line above it in the same column -- the
+     * nearest line above that shares some of its width. NULL where there is none.
      *
-     * They matter here because a running header runs the width of the page and lays
-     * ink straight across the gutter, which is enough to hide it.
+     * Measured along a column so that two columns set on offset baselines do not
+     * read as one column at half the spacing.
      */
-    private function withoutPageFurniture(array $baselines): array
+    private function gapsAbove(array $baselines): array
     {
-        if (count($baselines) < 3) {
-            return $baselines;
-        }
-
         $gaps = [];
 
-        for ($i = 1; $i < count($baselines); $i++) {
-            $gaps[] = $baselines[$i][0]['center'] - $baselines[$i - 1][0]['center'];
+        foreach ($baselines as $index => $line) {
+
+            $gaps[$index] = NULL;
+            $from = $line[0]['x'];
+            $to = end($line)['right'];
+
+            for ($above = $index - 1; $above >= 0; $above--) {
+                if ($baselines[$above][0]['x'] < $to AND end($baselines[$above])['right'] > $from) {
+                    $gaps[$index] = $line[0]['center'] - $baselines[$above][0]['center'];
+                    break;
+                }
+            }
         }
 
-        $threshold = 2 * $this->getMedian($gaps);
+        return $gaps;
+    }
 
-        if ($threshold <= 0) {
-            return $baselines;
+    /*
+     * The size the bibliography is set in and the spacing it is set at, both measured
+     * from the lines that follow its heading.
+     *
+     * The size tells the references from the running header and the paper's own text.
+     * The spacing tells them from whatever comes after: italics are measured taller
+     * than the roman around them, often taller than an appendix is, but they keep the
+     * spacing of the lines they sit among.
+     */
+    private function bibliographySize(array $words): ?array
+    {
+        $byPage = [];
+
+        foreach ($words as $word) { $byPage[$word['page']][] = $word; }
+
+        ksort($byPage);
+        $baselines = [];
+
+        foreach ($byPage as $pageWords) {
+            foreach ($this->byBaseline($pageWords) as $line) { $baselines[] = $line; }
         }
 
-        $first = 0;
+        foreach ($baselines as $index => $line) {
+
+            if (count($line) !== 1 OR $line[0]['text'] !== self::BIBLIOGRAPHY_HEADING) {
+                continue;
+            }
+
+            $sample = array_slice($baselines, $index + 1, self::SIZE_SAMPLE);
+
+            if (count($sample) < 2) { return NULL; }
+
+            $heights = array_map(fn(array $entry): float => $this->getLineMedian($entry, 'height'), $sample);
+            $gaps = array_values(array_filter($this->gapsAbove($sample), fn(?float $gap): bool => $gap !== NULL));
+
+            return $gaps === [] ? NULL : [ $this->getMedian($heights), $this->getMedian($gaps) ];
+        }
+
+        return NULL;
+    }
+
+    /*
+     * The stretch of a page the references hold.
+     *
+     * It starts at the first line set in their size -- below the heading, on the page
+     * the heading is on, since what stands above it is the paper. It ends where two
+     * lines in a row are set apart from the ones above them by more than the
+     * bibliography's own spacing: an appendix opens with a gap and keeps a wider one,
+     * and a footnote sits apart at the foot of the page.
+     *
+     * Size does not end it. Italics are measured taller than the roman around them --
+     * taller, often, than an appendix -- and a run of them would read as different
+     * material. Their spacing is the bibliography's, which is why spacing decides.
+     *
+     * One line set apart is let through and two are not: a single wider gap inside a
+     * bibliography is an oddity, two in a row are the page turning to something else.
+     */
+    private function referenceBox(array $baselines, array $set): array
+    {
+        [ $size, $leading ] = $set;
+
+        foreach ($baselines as $index => $line) {
+            if (count($line) === 1 AND $line[0]['text'] === self::BIBLIOGRAPHY_HEADING) {
+                $baselines = array_values(array_slice($baselines, $index + 1));
+                break;
+            }
+        }
+
+        $gaps = $this->gapsAbove($baselines);
+        $apart = fn(int $index): bool
+            => $gaps[$index] !== NULL AND $gaps[$index] > (1 + self::LABEL_HEIGHT_TOLERANCE) * $leading;
+
+        /*
+         * The first line of the references' size that the next line follows at their
+         * spacing. A running header can be set in that size too -- in one paper it is --
+         * but it stands apart from everything under it, and opening the box there lays
+         * its full width across the gutter.
+         */
+        $first = NULL;
+
+        foreach ($baselines as $index => $line) {
+
+            if (abs($this->getLineMedian($line, 'height') - $size) > self::LABEL_HEIGHT_TOLERANCE * $size) {
+                continue;
+            }
+
+            if (isset($baselines[$index + 1]) AND $apart($index + 1)) {
+                continue;
+            }
+
+            $first = $index;
+            break;
+        }
+
+        if ($first === NULL) { return []; }
+
         $last = count($baselines) - 1;
 
-        while ($first < $last AND $gaps[$first] > $threshold) { $first++; }
-        while ($last > $first AND $gaps[$last - 1] > $threshold) { $last--; }
+        for ($i = $first + 1; $i < count($baselines); $i++) {
+            if ($apart($i) AND isset($baselines[$i + 1]) AND $apart($i + 1)) {
+                $last = $i - 1;
+                break;
+            }
+        }
 
         return array_slice($baselines, $first, $last - $first + 1);
     }
@@ -541,58 +648,41 @@ class PdfTextExtractor
     }
 
     /*
-     * Where a page's references are set in two columns, the x the second one begins
-     * at and the height below which that holds; NULL where they are not.
+     * Where the references on this page are set in two columns: the x the second
+     * column begins at, and the heights between which that holds.
      *
-     * The height matters because a page can be one column where the paper is still
-     * running and two where the bibliography has started. Measuring the gutter below
-     * the heading and then applying it to the whole page cuts every full-width line
-     * above it in half, and those halves come back as lines of a column that does not
-     * exist there.
+     * Nothing is assumed about where the gutter runs or how wide it is. Every stretch
+     * of the box carrying no ink is a candidate, and the enumeration settles it: the
+     * entries right of the gutter carry on from the ones left of it. A hanging indent
+     * is such a stretch too, with labels on one side and nothing but text on the
+     * other, so it is never taken for a gutter.
      *
-     * Nothing is assumed about where the gutter runs or how wide it is. Every strip
-     * of the page that carries no ink at all is a candidate, and what settles it is
-     * the enumeration: the entries right of the gutter carry on from the ones left of
-     * it. A hanging indent is a strip of that kind too -- it has the labels on one
-     * side and nothing but text on the other, so it is never mistaken for a gutter,
-     * and no width or balance has to be named to say so.
+     * Labels are left out of the sweep, because a label belongs to its column and
+     * reaches left into the gutter -- which is why both sides are then counted from
+     * where the band opens, the band having run on over them.
      */
-    private function columnSplit(array $words): ?array
+    private function columnSplit(array $words, array $set): ?array
     {
-        $below = NULL;
+        $box = $this->referenceBox($this->byBaseline($words), $set);
 
-        $baselines = $this->withoutPageFurniture($this->byBaseline($words));
-
-        /*
-         * Where the bibliography opens on this page, what stands above the heading is
-         * the body of the paper, set across the full width, and it lays ink over the
-         * gutter the references are about to use.
-         */
-        foreach ($baselines as $index => $line) {
-            if (count($line) === 1 AND $line[0]['text'] === self::BIBLIOGRAPHY_HEADING) {
-                $below = $line[0]['center'];
-                $baselines = array_slice($baselines, $index + 1);
-                break;
-            }
-        }
-
-        if ($baselines === []) {
+        if (count($box) < 2) {
             return NULL;
         }
 
         $covered = [];
 
-        foreach ($baselines as $line) {
+        foreach ($box as $line) {
             foreach ($line as $word) {
+
+                if (ctype_digit($word['text'])) { continue; }
+
                 for ($i = (int) floor($word['x']); $i <= (int) ceil($word['right']); $i++) {
                     $covered[$i] = true;
                 }
             }
         }
 
-        if ($covered === []) {
-            return NULL;
-        }
+        if ($covered === []) { return NULL; }
 
         $keys = array_keys($covered);
         $bands = [];
@@ -607,11 +697,29 @@ class PdfTextExtractor
 
         foreach ($bands as [ $from, $to ]) {
 
-            $left = $this->longestRun($this->openingNumbers($baselines, $from, NULL));
-            $right = $this->longestRun($this->openingNumbers($baselines, NULL, $to));
+            $left = $this->longestRun($this->openingNumbers($box, $from, NULL));
+            $right = $this->longestRun($this->openingNumbers($box, NULL, $from));
 
             if ($left !== [] AND $right !== [] AND $right[0] === end($left) + 1) {
-                return [ (float) ($from + $to) / 2, $below ];
+                /*
+                 * The cut is where the band opens, not its middle. The band runs on over
+                 * the right column's labels, which hang out into it, so its middle lies
+                 * right of them -- and a label filed with the left column joins the end
+                 * of the line before it and stops opening anything.
+                 */
+                /*
+                 * The heights are those of every word in the box, not of the first word
+                 * on its first and last lines: the words of one line differ a little in
+                 * height, and the top line of the right column sat a fraction above the
+                 * word the range had been measured from.
+                 */
+                $centers = [];
+
+                foreach ($box as $line) {
+                    foreach ($line as $word) { $centers[] = $word['center']; }
+                }
+
+                return [ (float) $from, min($centers), max($centers) ];
             }
         }
 
@@ -625,20 +733,22 @@ class PdfTextExtractor
      */
     private function inColumns(array $words): array
     {
+        $set = $this->bibliographySize($words);
         $byPage = [];
 
         foreach ($words as $index => $word) {
             $byPage[$word['page']][$index] = $word;
         }
 
-        foreach ($byPage as $page => $pageWords) {
+        foreach ($byPage as $pageWords) {
 
-            $split = $this->columnSplit($pageWords);
+            $split = $set === NULL ? NULL : $this->columnSplit($pageWords, $set);
 
             foreach ($pageWords as $index => $word) {
                 $words[$index]['column'] = ($split !== NULL
                     && $word['x'] >= $split[0]
-                    && ($split[1] === NULL || $word['center'] > $split[1])) ? 1 : 0;
+                    && $word['center'] >= $split[1]
+                    && $word['center'] <= $split[2]) ? 1 : 0;
             }
         }
 

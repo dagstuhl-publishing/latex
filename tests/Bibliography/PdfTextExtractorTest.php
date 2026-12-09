@@ -117,11 +117,14 @@ class PdfTextExtractorTest extends TestCase
         $this->assertFalse($this->call('isGlued', $previous, $this->box(332.6, 336.0), 0.88));
     }
 
-    private function word(string $text, float $x, float $right, float $y): array
+    private function word(string $text, float $x, float $right, float $y, float $height = 8.0): array
     {
         return [ 'text' => $text, 'x' => $x, 'right' => $right, 'center' => $y,
-                 'bottom' => $y + 3, 'height' => 8.0, 'page' => 1 ];
+                 'bottom' => $y + 3, 'height' => $height, 'page' => 1 ];
     }
+
+    /* set at size 8 and spacing 10, which is what the fixtures below are */
+    private const SET = [ 8.0, 10.0 ];
 
     /* two columns of entries, the right one carrying on from the left */
     private function twoColumnPage(): array
@@ -142,7 +145,7 @@ class PdfTextExtractorTest extends TestCase
 
     public function testTheGutterIsFoundWhereTheEntriesCarryOnAcrossIt(): void
     {
-        $this->assertSame([ 250.0, NULL ], $this->call('columnSplit', $this->twoColumnPage()));
+        $this->assertSame([ 201.0, 10.0, 40.0 ], $this->call('columnSplit', $this->twoColumnPage(), self::SET));
     }
 
     /*
@@ -160,7 +163,7 @@ class PdfTextExtractorTest extends TestCase
             $words[] = $this->word('continued across a second line', 130, 400, $y + 10);
         }
 
-        $this->assertNull($this->call('columnSplit', $words));
+        $this->assertNull($this->call('columnSplit', $words, self::SET));
     }
 
     /*
@@ -168,14 +171,57 @@ class PdfTextExtractorTest extends TestCase
      * set across the full width. Splitting those lines would tear each of them in
      * two, and the right halves would come back as a column that is not there.
      */
-    public function testTheSplitHoldsOnlyBelowTheHeading(): void
+    /*
+     * p001-Charpenay: the references end partway down the page and an appendix
+     * follows; a footnote at the foot carries a URL in the references' own size that
+     * runs clean across the gutter. Size cannot place it outside them. Position does:
+     * the appendix opens set apart from the references, and nothing after it counts.
+     */
+    public function testWhatFollowsTheReferencesDoesNotCloseTheGutter(): void
     {
         $words = array_merge(
-            [ $this->word('References', 100, 160, 5.0) ],
+            $this->twoColumnPage(),
+            [
+                $this->word('Appendix', 100, 200, 70.0, 11.0),
+                $this->word('the appendix runs the full width', 100, 400, 85.0, 9.0),
+                $this->word('https://example.org/a-very-long-address', 100, 400, 120.0),
+            ]
+        );
+
+        $this->assertSame([ 201.0, 10.0, 40.0 ], $this->call('columnSplit', $words, self::SET));
+    }
+
+    /*
+     * p004-DosSantos: its running header is set in the references' own size, so size
+     * does not tell them apart. It stands apart from everything below it, and opening
+     * the box there would lay its full width across the gutter.
+     */
+    public function testARunningHeaderInTheReferencesSizeIsLeftOut(): void
+    {
+        $words = array_merge(
+            [ $this->word('6:17 a running header across the page', 100, 400, -25.0) ],
             $this->twoColumnPage()
         );
 
-        $this->assertSame([ 250.0, 5.0 ], $this->call('columnSplit', $words));
+        $this->assertSame([ 201.0, 10.0, 40.0 ], $this->call('columnSplit', $words, self::SET));
+    }
+
+    /*
+     * p006-Stumme: italics are measured taller than the roman around them -- 10.36
+     * against 7.04 -- and two lines of them in a row once read as an appendix and
+     * ended the references there. They keep the bibliography's spacing, which is why
+     * the spacing decides where the references stop, not the size.
+     */
+    public function testARunOfItalicsDoesNotEndTheReferences(): void
+    {
+        $words = array_map(
+            fn(array $word): array => in_array($word['center'], [ 20.0, 30.0 ], true)
+                ? array_merge($word, [ 'height' => 13.0 ])
+                : $word,
+            $this->twoColumnPage()
+        );
+
+        $this->assertSame([ 201.0, 10.0, 40.0 ], $this->call('columnSplit', $words, self::SET));
     }
 
     /*
