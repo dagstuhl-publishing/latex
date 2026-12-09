@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography;
+namespace Dagstuhl\Latex\Bibliography\Pdf;
 
 /*
 What the macros of a bbl entry printed, read off the page by string matching.
@@ -21,6 +21,7 @@ lives only in its history, which is worth knowing: nothing here is checked again
 second implementation any more, and that comparison is what found most of the defects
 this code has had.
 */
+
 class MacroMatcher
 {
     private Normalization $text;

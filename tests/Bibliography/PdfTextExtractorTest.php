@@ -2,7 +2,7 @@
 
 namespace Dagstuhl\Latex\Tests\Bibliography;
 
-use Dagstuhl\Latex\Bibliography\PdfTextExtractor;
+use Dagstuhl\Latex\Bibliography\Pdf\PdfTextExtractor;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 

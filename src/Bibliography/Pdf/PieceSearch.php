@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography;
+namespace Dagstuhl\Latex\Bibliography\Pdf;
 
 /*
 Where each plain piece of the source sits in the printed text.
@@ -11,6 +11,7 @@ pieces is explained by the page text between them -- and then by how far into th
 page the arrangement reaches, which is what stops a closing full stop from settling
 on the first one it meets inside a URL.
 */
+
 class PieceSearch
 {
     /*

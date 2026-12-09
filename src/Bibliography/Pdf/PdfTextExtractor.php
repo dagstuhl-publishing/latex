@@ -1,6 +1,6 @@
 <?php
 
-namespace Dagstuhl\Latex\Bibliography;
+namespace Dagstuhl\Latex\Bibliography\Pdf;
 
 use Dagstuhl\Latex\LatexStructures\LatexMacro;
 use Dagstuhl\Latex\LatexStructures\LatexString;

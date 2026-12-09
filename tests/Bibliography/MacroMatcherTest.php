@@ -3,7 +3,7 @@
 namespace Dagstuhl\Latex\Tests\Bibliography;
 
 use Dagstuhl\Latex\Bibliography\BblFile;
-use Dagstuhl\Latex\Bibliography\MacroMatcher;
+use Dagstuhl\Latex\Bibliography\Pdf\MacroMatcher;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Strings\StringHelper;
 use PHPUnit\Framework\TestCase;

@@ -2,11 +2,13 @@
 
 namespace Dagstuhl\Latex\Bibliography;
 
-use Exception;
+use Dagstuhl\Latex\Bibliography\Pdf\MacroMatcher;
+use Dagstuhl\Latex\Bibliography\Pdf\PdfTextExtractor;
 use Dagstuhl\Latex\LatexStructures\LatexFile;
 use Dagstuhl\Latex\Strings\MetadataString;
 use Dagstuhl\Latex\Strings\StringHelper;
 use Dagstuhl\Latex\Utilities\Filesystem;
+use Exception;
 
 class Bibliography
 {
