@@ -257,6 +257,47 @@ class PdfTextExtractorTest extends TestCase
         }
     }
 
+    /*
+     * p002-Bruns: its last page carries four lines of bibliography and no more, and
+     * entries that short open no gutter between them. Every full page before it is
+     * set in the same two columns and says where they divide, so the division is
+     * carried over -- from the pages of like parity, the margins being mirrored.
+     */
+    public function testAPageTooShortToShowAGutterTakesTheDivisionFromTheOthers(): void
+    {
+        $tail = array_map(
+            fn(array $word): array => array_merge($word, [ 'page' => 3 ]),
+            [
+                $this->word('continued', 120, 200, 10.0),
+                $this->word('9', 300, 310, 10.0),
+                $this->word('Author', 320, 400, 10.0),
+                $this->word('continued', 120, 200, 20.0),
+                $this->word('Author', 320, 400, 20.0),
+            ]
+        );
+
+        $words = array_merge(
+            [ $this->word('References', 100, 160, 5.0, 11.0) ],
+            $this->twoColumnPage(),
+            $tail
+        );
+
+        $this->assertNull(
+            $this->call('columnSplit', $tail, self::SET),
+            'the short page cannot find a gutter of its own'
+        );
+
+        foreach ($this->call('inColumns', $words) as $word) {
+            if ($word['page'] !== 3) { continue; }
+
+            $this->assertSame(
+                $word['x'] >= 300 ? 1 : 0,
+                $word['column'],
+                sprintf("'%s' at x=%.0f", $word['text'], $word['x'])
+            );
+        }
+    }
+
     public function testAColumnBreakEndsTheFlowJustAsAPageBreakDoes(): void
     {
         $here = [ [ 'page' => 1, 'column' => 0, 'center' => 10.0 ] ];

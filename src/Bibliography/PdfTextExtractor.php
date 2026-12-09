@@ -731,6 +731,50 @@ class PdfTextExtractor
      * means column 0 everywhere, and the ordering below is then the one this has
      * always used.
      */
+    /*
+     * The heights a page's references run between, NULL where it has none.
+     */
+    private function boxExtent(array $box): ?array
+    {
+        $centers = [];
+
+        foreach ($box as $line) {
+            foreach ($line as $word) { $centers[] = $word['center']; }
+        }
+
+        return $centers === [] ? NULL : [ min($centers), max($centers) ];
+    }
+
+    /*
+     * Whether a word of the box is set across this x, which no column may be cut at.
+     */
+    private function crosses(array $box, float $x): bool
+    {
+        foreach ($box as $line) {
+            foreach ($line as $word) {
+                if ($word['x'] < $x AND $word['right'] > $x) { return true; }
+            }
+        }
+
+        return false;
+    }
+
+    /*
+     * Each word told which column of its page it belongs to. One column everywhere
+     * means column 0 everywhere, and the ordering is then the one this has always
+     * used.
+     *
+     * A page that cannot answer for itself is answered by the rest of the document.
+     * Where the references run out after a few lines there is no gutter left to find
+     * -- the entries are too short to open one -- although every full page before it
+     * is set in the same two columns and says where they divide. The division is the
+     * layout's, not the page's, so it is carried over, from the pages of like parity
+     * because the margins are mirrored.
+     *
+     * Only a document that has shown its gutter somewhere has one to carry, so a
+     * bibliography set in one column has nothing to borrow and nothing changes. The
+     * carried division is refused where a word of the page is set across it.
+     */
     private function inColumns(array $words): array
     {
         $set = $this->bibliographySize($words);
@@ -740,15 +784,52 @@ class PdfTextExtractor
             $byPage[$word['page']][$index] = $word;
         }
 
-        foreach ($byPage as $pageWords) {
+        $boxes = [];
+        $extents = [];
+        $splits = [];
 
-            $split = $set === NULL ? NULL : $this->columnSplit($pageWords, $set);
+        if ($set !== NULL) {
+            foreach ($byPage as $page => $pageWords) {
+
+                $box = $this->referenceBox($this->byBaseline($pageWords), $set);
+                $extent = $this->boxExtent($box);
+
+                if ($extent === NULL) { continue; }
+
+                $boxes[$page] = $box;
+                $extents[$page] = $extent;
+                $split = $this->columnSplit($pageWords, $set);
+
+                if ($split !== NULL) { $splits[$page] = $split[0]; }
+            }
+        }
+
+        foreach ($extents as $page => [ $top, $bottom ]) {
+
+            if (isset($splits[$page])) { continue; }
+
+            $alike = [];
+
+            foreach ($splits as $other => $x) {
+                if ($other % 2 === $page % 2) { $alike[] = $x; }
+            }
+
+            if ($alike === []) { continue; }
+
+            $carried = $this->getMedian($alike);
+
+            if (!$this->crosses($boxes[$page], $carried)) { $splits[$page] = $carried; }
+        }
+
+        foreach ($byPage as $page => $pageWords) {
+
+            [ $top, $bottom ] = $extents[$page] ?? [ NULL, NULL ];
 
             foreach ($pageWords as $index => $word) {
-                $words[$index]['column'] = ($split !== NULL
-                    && $word['x'] >= $split[0]
-                    && $word['center'] >= $split[1]
-                    && $word['center'] <= $split[2]) ? 1 : 0;
+                $words[$index]['column'] = (isset($splits[$page])
+                    && $word['x'] >= $splits[$page]
+                    && $word['center'] >= $top
+                    && $word['center'] <= $bottom) ? 1 : 0;
             }
         }
 
