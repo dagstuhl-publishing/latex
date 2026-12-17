@@ -241,7 +241,7 @@ class Bibliography
 
 
     /**
-     * @return string[][]
+     * @return string[][]|Reference[]
      */
     public function getReferences(string $referenceSource = self::REFERENCE_SOURCE_BBL, bool $objects = false): array
     {

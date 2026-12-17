@@ -284,15 +284,12 @@ class BblFile
     }
 
     /**
-     * @param string[][] $references
-     * @return string[][]
-     */
-    /*
      * The last pass over a finished reference: the braces come off.
      *
      * Every reference goes through this, whether or not it cites another, so anything
      * that arrives at a reference by another route has to end here too -- otherwise
      * two spellings of the same reference differ by exactly these characters.
+     *
      */
     public static function finishedText(string $text): string
     {
@@ -315,6 +312,11 @@ class BblFile
         return $text;
     }
 
+    /**
+     * @param string[][]|Reference[] $references
+     * @param bool $objects
+     * @return string[][]|Reference[]
+    */
     private function getRefsWithCorrectCrossRefs(array $references, bool $objects = true): array
     {
         foreach($references as $bibKey => $entry) {
