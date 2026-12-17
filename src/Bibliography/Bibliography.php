@@ -313,12 +313,15 @@ class Bibliography
          * the resolver that could do that analysis did. The check below asks the bbl
          * reader's answer instead, which needs no list and no analysis.
          */
+        $lineEnds = [];
+
         $printed = (new PdfTextExtractor())->getPdfTokens(
             $pdfPath ?? $this->latexFile->getPath('pdf'),
-            $entries
+            $entries,
+            $lineEnds
         );
 
-        return array_map(function (Reference $reference) use ($printed): Reference {
+        return array_map(function (Reference $reference) use ($printed, $lineEnds): Reference {
 
             /*
              * The page is read because the bbl reader leaves macros standing that only
@@ -337,7 +340,7 @@ class Bibliography
 
             $resolved = $this->resolve(
                 $reference->internalData['originalString'] ?? '',
-                implode(' ', $printed[$reference->order] ?? [])
+                $this->printedText($printed[$reference->order] ?? [], $lineEnds[$reference->order] ?? [])
             );
 
             return $resolved === NULL
@@ -421,6 +424,24 @@ class Bibliography
      * The matcher always answers, so the only reason to keep what the bbl gave us is
      * that there was nothing on either side to work from.
      */
+    /*
+     * The entry as the page set it, with a newline wherever the page broke the line.
+     *
+     * The matcher works on the text, not on the boxes, so where a line ended is the
+     * one thing about the printing it cannot see otherwise -- and it is what tells a
+     * hyphen TeX set from a hyphen the author wrote.
+     */
+    private function printedText(array $tokens, array $lineEnds): string
+    {
+        $out = '';
+
+        foreach (array_values($tokens) as $index => $token) {
+            $out .= ($index === 0 ? '' : (in_array($index - 1, $lineEnds, true) ? "\n" : ' ')).$token;
+        }
+
+        return $out;
+    }
+
     private function resolve(string $entry, string $printed): ?string
     {
         if ($entry === '' OR $printed === '') {

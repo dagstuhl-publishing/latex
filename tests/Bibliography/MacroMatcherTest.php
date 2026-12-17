@@ -202,8 +202,8 @@ class MacroMatcherTest extends TestCase
             'In Proceedings of the 57th Annual ACM Symposium on Theory of Computing (STOC), pages 1283-1294, 2025.',
             $this->resolve(
                 '\bibitem{k} In {\em \STOC{57th}}, pages 1283-1294, 2025.',
-                'In Proceedings of the 57th Annual ACM Sym- posium on Theory of Computing (STOC),'
-                    .' pages 1283-1294, 2025.'
+                "In Proceedings of the 57th Annual ACM Sym-\nposium on Theory of Computing (STOC),"
+                    ." pages 1283-1294, 2025."
             )
         );
     }
@@ -218,7 +218,7 @@ class MacroMatcherTest extends TestCase
                 $this->resolve(
                     '\bibitem{k} In {\em \DISC{30th}}, pages 1-2.',
                     'In Proceedings of the 30th International Sym'.$dash
-                        .' posium on Computing (DISC), pages 1-2.'
+                        ."\nposium on Computing (DISC), pages 1-2."
                 ),
                 'dash: '.json_encode($dash)
             );
@@ -235,20 +235,72 @@ class MacroMatcherTest extends TestCase
             'At the Max-Planck Institute report 2020, pages 1-2.',
             $this->resolve(
                 '\bibitem{k} At {\em \MPI{2020}}, pages 1-2.',
-                'At the Max- Planck Institute report 2020, pages 1-2.'
+                "At the Max-\nPlanck Institute report 2020, pages 1-2."
             )
         );
     }
 
     /*
-     * And none of this touches text the entry spelled: there the entry is still asked,
-     * and "bi- and" is two words in both.
+     * Two conditions have to hold before anything is joined: the text must be a span
+     * taken from the page because a macro printed it, and the hyphen must be one the
+     * page set at the end of a line. Both are required, and the tests below cover the
+     * second. The first cannot be shown from out here -- with the break condition in
+     * place, taking the scope away changes no output -- so if it ever looks redundant,
+     * the comment on mended() is the only thing that will argue for it.
+     */
+
+    /*
+     * The whole point of reading the break rather than the space: a hyphen the author
+     * wrote sits in the middle of a line, and "bi- and multilingual" is two words in
+     * the printing as much as in the entry. Only a hyphen the page set at the end of a
+     * line was ever TeX's doing.
+     */
+    public function testAHyphenInTheMiddleOfALineIsLeftAlone(): void
+    {
+        $this->assertSame(
+            'At the 12th Workshop on bi- and multilingual corpora, pages 1-2.',
+            $this->resolve(
+                '\bibitem{k} At {\em \WS{12th}}, pages 1-2.',
+                'At the 12th Workshop on bi- and multilingual corpora, pages 1-2.'
+            )
+        );
+    }
+
+    /*
+     * And none of this touches text the entry spelled: there the entry is still asked.
      */
     public function testTextTheEntrySpelledKeepsItsBreak(): void
     {
         $this->assertSame(
             'Both bi- and multilingual corpora.',
-            $this->resolve('\bibitem{k} Both bi- and multilingual corpora.', 'Both bi- and multilingual corpora.')
+            $this->resolve('\bibitem{k} Both bi- and multilingual corpora.', "Both bi-\nand multilingual corpora.")
+        );
+    }
+
+    /*
+     * A hyphen left hanging before a conjunction is the author's own, however the page
+     * breaks around it. The word has to match whole: "andes" is not "and".
+     */
+    public function testAConjunctionAfterTheBreakStopsTheJoin(): void
+    {
+        foreach ([ 'and', 'or', 'And', 'OR' ] as $conjunction) {
+
+            $this->assertSame(
+                'At the 12th Workshop on bi- '.$conjunction.' multilingual corpora, pages 1-2.',
+                $this->resolve(
+                    '\\bibitem{k} At {\\em \\WS{12th}}, pages 1-2.',
+                    "At the 12th Workshop on bi-\n".$conjunction.' multilingual corpora, pages 1-2.'
+                ),
+                $conjunction
+            );
+        }
+
+        $this->assertSame(
+            'At the 12th Andeanandes report, pages 1-2.',
+            $this->resolve(
+                '\\bibitem{k} At {\\em \\WS{12th}}, pages 1-2.',
+                "At the 12th Andean-\nandes report, pages 1-2."
+            )
         );
     }
 

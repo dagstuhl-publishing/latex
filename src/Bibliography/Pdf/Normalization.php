@@ -26,7 +26,7 @@ class Normalization
         '-' => [ '–', '—', '−', '‐', '‑' ],
         "'" => [ '’', '‘', 'ʼ', '`' ],
         '"' => [ '“', '”', '„' ],
-        ' ' => [ "\u{00A0}", "\u{2009}", "\u{202F}", "\u{2002}", "\u{2003}" ],
+        ' ' => [ "\u{00A0}", "\u{2009}", "\u{202F}", "\u{2002}", "\u{2003}", "\n" ],
     ];
 
     /*
@@ -51,6 +51,19 @@ class Normalization
     public function collapse(string $text): string
     {
         return trim(StringHelper::replaceMultipleWhitespacesByOneBlank($text));
+    }
+
+    /*
+     * The same, except that a line break survives as itself.
+     *
+     * The printed text arrives with a newline wherever the page broke the line, and
+     * that is the one thing about the printing the matcher cannot see in the text
+     * otherwise. fold() maps it to a space like any other, so nothing that looks for a
+     * piece can tell the difference; only a rule that asks about breaks can.
+     */
+    public function collapseKeepingBreaks(string $text): string
+    {
+        return trim(preg_replace('/[^\S\n]+/u', ' ', preg_replace('/[^\S\n]*\n[^\S\n]*/u', "\n", $text)));
     }
 
     public function decomment(string $text): string

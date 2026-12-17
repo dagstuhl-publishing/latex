@@ -45,9 +45,18 @@ class PdfTextExtractor
         's' => "\u{209B}", 't' => "\u{209C}"
     ];
 
-    public function getPdfTokens(?string $pdfPath, array $bblEntries): array
+    /*
+     * $lineEnds comes back alongside the tokens: for each entry, the indices of the
+     * tokens the page set last on their line. Only there did TeX break anything, and
+     * only there may a hyphen be read as a break rather than as the author's own.
+     */
+    public function getPdfTokens(?string $pdfPath, array $bblEntries, array &$lineEnds = []): array
     {
-        $byEntry = $this->joinBrokenTokens($this->getTokensByEntry($pdfPath, count($bblEntries)), $bblEntries);
+        $lineEnds = [];
+
+        $byEntry = $this->joinBrokenTokens(
+            $this->getTokensByEntry($pdfPath, count($bblEntries), $lineEnds), $bblEntries, $lineEnds
+        );
 
         return array_map(fn(array $words): array => array_map($this->composed(...), $words), $byEntry);
     }
@@ -97,9 +106,12 @@ class PdfTextExtractor
         }
     }
 
-    private function joinBrokenTokens(array $tokensByEntry, array $entries): array
+    private function joinBrokenTokens(array $tokensByEntry, array $entries, array &$lineEnds = []): array
     {
         foreach ($tokensByEntry as $number => $tokens) {
+
+            $ends = $lineEnds[$number] ?? [];
+            $joinedEnds = [];
 
             $latexString = new LatexString($entries[$number - 1] ?? '');
 
@@ -190,15 +202,17 @@ class PdfTextExtractor
                 }
 
                 $joined[] = $token;
+                $joinedEnds[] = in_array($i, $ends, true);
             }
 
+            $lineEnds[$number] = array_keys(array_filter($joinedEnds));
             $tokensByEntry[$number] = $joined;
         }
 
         return $tokensByEntry;
     }
 
-    private function getTokensByEntry(?string $pdfPath, int $entryCount): array
+    private function getTokensByEntry(?string $pdfPath, int $entryCount, array &$lineEnds = []): array
     {
         $pages = $this->getPageCount($pdfPath);
         $window = $pages === NULL ? 0 : max(1, (int) floor(min(self::MAX_TAIL_PAGES, self::TAIL_SHARE * $pages)));
@@ -236,6 +250,7 @@ class PdfTextExtractor
         }
 
         $tokens = [];
+        $lineEnds = [];
         $number = 0;
 
         foreach ($lines as $line) {
@@ -273,7 +288,17 @@ class PdfTextExtractor
 
                 $previous = $word;
             }
+
+            /*
+             * Whatever this line left behind ends it. A line that contributed nothing
+             * -- its words all stood left of the label column -- ends nothing.
+             */
+            if ($number > 0 AND count($tokens[$number]) > 0) {
+                $lineEnds[$number][count($tokens[$number]) - 1] = TRUE;
+            }
         }
+
+        foreach ($lineEnds as $entry => $marks) { $lineEnds[$entry] = array_keys($marks); }
 
         return $tokens;
     }

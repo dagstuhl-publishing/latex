@@ -65,19 +65,59 @@ class MacroMatcher
      * the printing itself. Everywhere else the entry is still the authority and that
      * rule is untouched.
      *
-     * A hyphen set after a letter and before a break is where TeX split something.
-     * What follows says what kind: a lower-case letter continues the word the hyphen
-     * split, so the hyphen goes with the break. Anything else -- a capital, a digit --
-     * belongs to a compound the page would have hyphenated wherever it fell, so the
-     * hyphen stays and only the break goes.
+     * Only a hyphen the page set at the end of a line counts, which is why the printed
+     * text arrives with its line breaks still in it. A hyphen the author wrote sits in
+     * the middle of a line -- "bi- and multilingual" -- and joining that would make a
+     * word of two. What follows the break says which kind it was: a lower-case letter
+     * continues the word the hyphen split, so the hyphen goes with the break; a
+     * capital or a digit belongs to a compound the page would have hyphenated wherever
+     * it fell, so the hyphen stays and only the break goes.
+     *
+     * A hanging hyphen is the one thing the break cannot settle: "bi- and multilingual"
+     * is written that way, and a page that breaks the line right there looks exactly
+     * like a split word. SUSPENDED names the words that give it away.
+     *
+     * Two ways to make this smarter, if the day comes that it is not enough:
+     *
+     * - Ask the macro's own definition. The bbl preamble holds the \def that printed
+     *   this text -- \STOC is "Proceedings of the #1 Annual {ACM} Symposium on Theory
+     *   of Computing (STOC)" -- so expanding those bodies would give the join rule a
+     *   source to confirm against, and this heuristic would become the fallback rather
+     *   than the answer. It will not always be there: a macro may be defined in the
+     *   document rather than the bbl, and \def is not the only way to write one.
+     *
+     * - Ask the rest of the document. A bibliography repeats its conference names, so
+     *   a word that appears whole elsewhere on the page is evidence for the join and a
+     *   form that appears nowhere is evidence against. Needs nothing from outside and
+     *   grows stronger the longer the bibliography; says little about a short one.
      */
+    /*
+     * The words that say the hyphen before them was the author's own.
+     *
+     * "bi- and multilingual" is written with the hyphen hanging, and a page that
+     * happens to break the line right there looks exactly like a word TeX split. The
+     * conjunction is what tells the two apart, and there are few enough of them to
+     * name. English only, which is what this corpus is set in; a German bibliography
+     * would want "und" and "oder" here.
+     */
+    private const SUSPENDED = [ 'and', 'or' ];
+
     private function mended(string $span): string
     {
         return preg_replace_callback(
-            '/(\p{L})(['.Normalization::dashes().'])\s+(\S)/u',
-            fn(array $match): string => preg_match('/\p{Ll}/u', $match[3]) === 1
-                ? $match[1].$match[3]
-                : $match[1].$match[2].$match[3],
+            '/(\p{L})(['.Normalization::dashes().'])\n(\S+)/u',
+            function (array $match): string {
+
+                $word = preg_match('/^\p{L}+/u', $match[3], $letters) === 1 ? $letters[0] : '';
+
+                if (in_array(mb_strtolower($word), self::SUSPENDED, true)) {
+                    return $match[0];
+                }
+
+                return preg_match('/^\p{Ll}/u', $match[3]) === 1
+                    ? $match[1].$match[3]
+                    : $match[1].$match[2].$match[3];
+            },
             $span
         );
     }
@@ -85,7 +125,7 @@ class MacroMatcher
     public function resolve(string $src, string $pdf): string
     {
         $src = $this->text->tildes($this->text->collapse($this->text->decomment($src)));
-        $pdf = $this->text->collapse($pdf);
+        $pdf = $this->text->collapseKeepingBreaks($pdf);
         $haystack = $this->text->fold($pdf);
 
         $list = $this->splitter->pieces($src);
