@@ -56,6 +56,32 @@ class MacroMatcher
         return $out;
     }
 
+    /*
+     * A word the page broke across two lines, put back together.
+     *
+     * This runs only on a span taken from the page, where the text is what a macro
+     * printed and the entry never spelled the word at all: the rule that asks the
+     * entry for permission to join has nothing to ask, so the break has to be read off
+     * the printing itself. Everywhere else the entry is still the authority and that
+     * rule is untouched.
+     *
+     * A hyphen set after a letter and before a break is where TeX split something.
+     * What follows says what kind: a lower-case letter continues the word the hyphen
+     * split, so the hyphen goes with the break. Anything else -- a capital, a digit --
+     * belongs to a compound the page would have hyphenated wherever it fell, so the
+     * hyphen stays and only the break goes.
+     */
+    private function mended(string $span): string
+    {
+        return preg_replace_callback(
+            '/(\p{L})(['.Normalization::dashes().'])\s+(\S)/u',
+            fn(array $match): string => preg_match('/\p{Ll}/u', $match[3]) === 1
+                ? $match[1].$match[3]
+                : $match[1].$match[2].$match[3],
+            $span
+        );
+    }
+
     public function resolve(string $src, string $pdf): string
     {
         $src = $this->text->tildes($this->text->collapse($this->text->decomment($src)));
@@ -120,7 +146,7 @@ class MacroMatcher
                          */
                         $out .= $this->flush($pending);
                     } else {
-                        $out .= mb_substr($pdf, $last, $piece['from'] - $last);
+                        $out .= $this->mended(mb_substr($pdf, $last, $piece['from'] - $last));
                     }
                 } else {
                     $out .= $this->flush($pending);
@@ -157,7 +183,7 @@ class MacroMatcher
 
         /* and its end anchors one that closes the entry */
         if ($pending !== [] && $last !== NULL) {
-            $out .= mb_substr($pdf, $last);
+            $out .= $this->mended(mb_substr($pdf, $last));
         } else {
             $out .= $this->flush($pending);
         }

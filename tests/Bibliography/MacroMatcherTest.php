@@ -190,4 +190,66 @@ class MacroMatcherTest extends TestCase
         );
     }
 
+    /*
+     * A word a \def macro printed is a word the entry never spelled, so the join
+     * cannot be confirmed against it. Inside a span taken from the page the break is
+     * read off the printing instead: a lower-case letter after the hyphen continues
+     * the word, so both the hyphen and the break go.
+     */
+    public function testAHyphenBeforeALowerCaseLetterClosesTheWord(): void
+    {
+        $this->assertSame(
+            'In Proceedings of the 57th Annual ACM Symposium on Theory of Computing (STOC), pages 1283-1294, 2025.',
+            $this->resolve(
+                '\bibitem{k} In {\em \STOC{57th}}, pages 1283-1294, 2025.',
+                'In Proceedings of the 57th Annual ACM Sym- posium on Theory of Computing (STOC),'
+                    .' pages 1283-1294, 2025.'
+            )
+        );
+    }
+
+    /* whichever of the dashes the page sets there */
+    public function testEveryDashThePageMaySetClosesTheWord(): void
+    {
+        foreach ([ '-', "\u{2010}", "\u{2011}", "\u{2013}", "\u{2014}", "\u{2212}" ] as $dash) {
+
+            $this->assertSame(
+                'In Proceedings of the 30th International Symposium on Computing (DISC), pages 1-2.',
+                $this->resolve(
+                    '\bibitem{k} In {\em \DISC{30th}}, pages 1-2.',
+                    'In Proceedings of the 30th International Sym'.$dash
+                        .' posium on Computing (DISC), pages 1-2.'
+                ),
+                'dash: '.json_encode($dash)
+            );
+        }
+    }
+
+    /*
+     * A capital after the hyphen is a compound the page would have hyphenated wherever
+     * it fell, so the hyphen stays and only the break goes.
+     */
+    public function testAHyphenBeforeACapitalKeepsItsHyphen(): void
+    {
+        $this->assertSame(
+            'At the Max-Planck Institute report 2020, pages 1-2.',
+            $this->resolve(
+                '\bibitem{k} At {\em \MPI{2020}}, pages 1-2.',
+                'At the Max- Planck Institute report 2020, pages 1-2.'
+            )
+        );
+    }
+
+    /*
+     * And none of this touches text the entry spelled: there the entry is still asked,
+     * and "bi- and" is two words in both.
+     */
+    public function testTextTheEntrySpelledKeepsItsBreak(): void
+    {
+        $this->assertSame(
+            'Both bi- and multilingual corpora.',
+            $this->resolve('\bibitem{k} Both bi- and multilingual corpora.', 'Both bi- and multilingual corpora.')
+        );
+    }
+
 }

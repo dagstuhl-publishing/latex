@@ -39,6 +39,15 @@ class Normalization
         '"' => [ '``', "''" ],
     ];
 
+    /*
+     * The characters a page may set where a hyphen was, written as the body of a
+     * character class so a pattern can be built from it.
+     */
+    public static function dashes(): string
+    {
+        return preg_quote('-'.implode('', self::EQUIVALENT['-']), '/');
+    }
+
     public function collapse(string $text): string
     {
         return trim(StringHelper::replaceMultipleWhitespacesByOneBlank($text));
