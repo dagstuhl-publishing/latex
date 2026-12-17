@@ -30,6 +30,20 @@ class TGDK_v2021 implements StyleDescription
                 ]
             ],
             [
+                'name' => 'dateRevision',
+                'type' => MetadataItem::TYPE_MACRO,
+                'latexIdentifier' => 'DateRevision',
+                'mappings' => [
+                    MetadataReader::FORMAT_UTF8 => [ MetadataMappings::class.'::trim' ],
+                    MetadataReader::FORMAT_LATEX_REVISED => [ MetadataMappings::class.'::trim' ],
+                    MetadataReader::FORMAT_LATEX_RAW => [],
+                ],
+                'groups' => [
+                    MetadataItem::GROUP_OPTIONAL,
+                    MetadataItem::GROUP_AT_MOST_1,
+                    MetadataItem::GROUP_METADATA_BLOCK
+                ]
+            ],            [
                 'name' => 'dateAcceptance',
                 'type' => MetadataItem::TYPE_MACRO,
                 'latexIdentifier' => 'DateAcceptance',
